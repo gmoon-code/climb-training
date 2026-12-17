@@ -32,7 +32,8 @@ with sync_playwright() as pw:
     p.get_by_role("button",name="Start session",exact=True).click()
     p.get_by_role("heading",name="Warm-up",exact=True).wait_for()
     # Verify forward navigation and warm-up gate. No early hard climbing.
-    p.get_by_role("button",name="Next exercise →").click()
+    p.get_by_text("Session overview · choose exercise",exact=True).click()
+    p.get_by_role("button",name="Red bouldering",exact=True).click()
     p.get_by_text("Complete the warm-up first",exact=False).wait_for()
     p.get_by_role("button",name="Go to warm-up").click()
     p.get_by_role("heading",name="Warm-up",exact=True).wait_for()
@@ -41,6 +42,8 @@ with sync_playwright() as pw:
         p.evaluate("""()=>{let s=JSON.parse(localStorage.getItem('climb-training-v3'));let x=s.sessions.find(x=>x.id===s.active);x.tasks[0].clock.acc=x.tasks[0].clock.duration;x.tasks[0].clock.started=0;localStorage.setItem('climb-training-v3',JSON.stringify(s));}""")
         p.reload()
         p.get_by_role("button",name="Step finished",exact=True).click()
+    p.get_by_text("Session overview · choose exercise",exact=True).click()
+    p.get_by_role("button",name="Red bouldering",exact=True).click()
     p.get_by_role("heading",name="Rest before Red bouldering").wait_for()
     p.get_by_role("button",name="+30 sec",exact=True).click()
     p.get_by_role("button",name="Rest finished").click()
@@ -58,7 +61,7 @@ with sync_playwright() as pw:
     p.get_by_role("button",name="End session now").click()
     p.get_by_role("heading",name="Train today").wait_for()
     p.get_by_role("button",name="Progress",exact=True).click()
-    p.get_by_role("heading",name="Bouldering attempts by gym and grade").wait_for()
+    p.get_by_role("heading",name="Climbing performance").wait_for()
     p.get_by_text("0/1 completed",exact=True).wait_for()
     assert p.evaluate("document.documentElement.scrollWidth<=window.innerWidth")
     # Check SW installed and offline shell.
