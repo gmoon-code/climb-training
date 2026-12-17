@@ -54,17 +54,29 @@ function climb(s,g,kind,nOverride){let cal=!!g.comfort&&!!g.working;const ctx=g.
  const defs={
   calibration:{name:'Find a comfortable level',caps:['climb'],hard:false,n:3,t:1,u:'attempt',rest:90,text:'Choose one of the easiest problems with large holds. Make one attempt only. If comfortable, try one slightly harder problem next attempt. Stop before fatigue; no projecting.'},
   technique:{name:'Easy technique bouldering',caps:['climb'],hard:false,n:4,t:1,u:'attempt',rest:90,text:'Choose one easy boulder'+(g.comfort?' around or below '+g.comfort:' on large holds')+'. Climb it once, placing feet quietly and shifting weight through your hips. Stop at finish, fall or loss of control.'},
-  limit:{name:(g.working||'Challenging')+' bouldering',caps:['climb','finger'],hard:true,n:4,t:1,u:'attempt',rest:180,text:'Choose one '+(g.working||'working-level')+' problem near your current limit. Make one attempt only, focusing on a quality sequence. Across this block use one or two problems. Stop if control or speed deteriorates; do not climb to exhaustion.'},
+  footwork:{name:'Footwork practice',caps:['climb'],hard:false,n:4,t:1,u:'attempt',rest:75,text:'Choose one easy boulder on positive holds'+(g.comfort?' at or below '+g.comfort:'')+'. Before each move, look at the foothold and place your toe quietly once. Weight the foot before releasing a hand. Make one attempt. Stop before fatigue or repeated slips.'},
+  beta:{name:'Read and plan the problem',caps:['climb'],hard:false,n:3,t:1,u:'attempt',rest:90,text:'Choose a new manageable boulder. From the ground, identify the start, finish, useful footholds and likely crux. Plan the sequence, then make one attempt. Notice which part of your plan worked. Do not keep repeating a difficult move.'},
+  tension:{name:g.equipment.includes('overhang')?'Overhang body tension':'Hip positioning and balance',caps:['climb'],hard:false,n:3,t:1,u:'attempt',rest:90,text:g.equipment.includes('overhang')?'On an easy overhang with large holds, use your toes, keep hips close as appropriate and move one hand at a time. Make one controlled attempt; stop if feet cut repeatedly.':'Choose an easy boulder. Shift your weight over a foot, rotate your hips toward the wall when useful and reach with relaxed arms. Make one controlled attempt; avoid forcing unfamiliar body positions.'},
+  volume:{name:'Submaximal bouldering practice',caps:['climb'],hard:false,n:4,t:1,u:'attempt',rest:120,text:'Choose a new or varied problem around your comfortable grade'+(g.comfort?' ('+g.comfort+')':'')+'. Read it, choose a deliberate movement solution and try it once. Aim for controlled climbing with effort around 5–6/10, not a limit effort. If you cannot maintain that effort, select an easier problem. Rotate problem styles rather than retrying to exhaustion.'},
+  transfer:{name:'Apply the movement on a different problem',caps:['climb'],hard:false,n:3,t:1,u:'attempt',rest:90,text:'Choose another manageable boulder with a similar movement to the earlier drill, but a different sequence. Make one smooth attempt using that skill. If fatigued, skip this block rather than forcing more climbing.'},
+  project:{name:(g.project||'Project')+' project links',caps:['climb','finger'],hard:true,n:2,t:1,u:'attempt',rest:240,text:'Choose one '+(g.project||'project-level')+' problem. Isolate a plausible short sequence on accessible, safe holds. Make one attempt at that link, then step off. Record a partial attempt if you link moves without finishing the whole problem. No repeated throws or uncontrolled falls. If the previous block was exhausting, skip this one.'},
+  limit:{name:(g.working||'Challenging')+' bouldering',caps:['climb','finger'],hard:true,n:4,t:1,u:'attempt',rest:180,text:'Choose one '+(g.working||'working-level')+' problem near your current limit. Make one attempt only, focusing on a quality sequence. Use one or two problems across the whole block. Identify the crux, choose a specific foot or hip adjustment, and make one quality attempt. Stop if control or speed deteriorates; do not climb to exhaustion.'},
   dynamic:{name:'Controlled deadpoints',caps:['dynamic','climb','finger'],hard:true,n:5,t:1,u:'catch',rest:150,text:'Choose a low, repeatable dynamic reach to a large positive hold with a clear landing area. Drive through your feet, catch with control, return safely to the floor. One attempt only. Stop if speed or control declines.'},
   aero:{name:'Easy endurance intervals',caps:['aero','climb'],hard:false,n:2,t:300,u:'sec',rest:180,text:'Traverse on easy large holds, keeping forearm pump mild (2–3/10). Use good footwork and rest if needed. Stop at the timer or sooner if pump rises or movement deteriorates.'},
   power:{name:'Power-endurance intervals',caps:['power','climb','finger'],hard:true,n:4,t:30,u:'sec',rest:120,text:'Use the same moderate circuit in each round. Count controlled moves; finish at the timer or earlier if grip or technique deteriorates. Do not add harder moves or force a fall.'},
   finger:{name:'Supported finger holds',caps:['finger'],hard:true,n:3,t:7,u:'sec',rest:180,text:'Use a suitable fixed rounded edge and stable foot support. Keep both feet supported throughout, open hand or comfortable half crimp. Load smoothly, moderate effort, no maximal hangs or full crimp. Stop at the timer or immediately for pain.'}
- };let z=defs[kind], spec={...z,id:id(),variant:kind,context:ctx,setup:'',kind:'climb',goal:'development'};
+ };let z=defs[kind], spec={...z,id:id(),variant:kind,context:ctx,setup:'',kind:'climb',goal:'development',suggestedGrade:kind==='project'?g.project:kind==='limit'?g.working:['footwork','beta','tension','volume','transfer','technique','aero'].includes(kind)?g.comfort:''};
  if(kind==='finger'&&!g.equipment.includes('hangboard'))return null;
  let recent=s.sessions.flatMap(x=>x.tasks).filter(t=>t.variant===kind&&t.context===ctx&&t.setup&&t.status==='done').at(-1);
  if(recent)spec.setup=recent.setup;
- if(kind==='aero'){let p=comparable(s,spec),last=p.at(-1),prev=p.at(-2);const newer=s.sessions.some(x=>x.ended&&last&&x.date>last.date&&x.tasks.some(t=>t.variant===kind&&t.context===ctx&&completedWork(t).length));z={...z,t:last?newer?last.target:last.outcome==='reduce'?Math.max(60,last.target-60):last.outcome==='pass'&&prev?.outcome==='pass'&&prev.target===last.target&&prev.n===last.n?Math.min(600,last.target+60):last.target:(!cal||s.profile.experience==='unknown'?120:300)};}
- // Keep hard climbing volume and difficulty stable until a fresh gym assessment.
+ if(kind==='aero'){let p=comparable(s,spec),last=p.at(-1),prev=p.at(-2);const newer=s.sessions.some(x=>x.ended&&last&&x.date>last.date&&x.tasks.some(t=>t.variant===kind&&t.context===ctx&&completedWork(t).length));z={...z,t:last?newer?last.target:last.outcome==='reduce'?Math.max(60,last.target-60):last.outcome==='pass'&&prev?.outcome==='pass'&&prev.target===last.target&&prev.n===last.n?Math.min(600,last.target+60):last.target:(!cal||['unknown','new'].includes(s.profile.experience)?120:300)};}
+ if(kind==='dynamic'){let p=comparable(s,spec),a=p.at(-1),b=p.at(-2);if(a&&b&&a.quality==='good'&&b.quality==='good'&&a.n===b.n&&a.actual>=a.n-1&&b.actual>=b.n-1)spec.text+=' You have repeated controlled catches on this setup. If fully recovered, try a slightly different low reach only when you can still land safely. Record the changed setup; otherwise repeat the same movement.';}
+ if(kind==='power'){
+   let p=comparable(s,spec),last=p.at(-1),prev=p.at(-2);
+   let newer=s.sessions.some(x=>x.ended&&last&&x.date>last.date&&x.tasks.some(t=>t.variant===kind&&t.context===ctx&&completedWork(t).length));
+   if(last&&!newer)z={...z,t:last.outcome==='reduce'?Math.max(20,last.target-5):last.outcome==='pass'&&prev?.outcome==='pass'&&prev.target===last.target&&prev.n===last.n&&last.n>=2?Math.min(60,last.target+5):last.target};
+   else if(last)z={...z,t:last.target};
+ }
  let n=nOverride??z.n;return makeTask(spec,n,z.t,z.u,z.u==='sec'?z.t:0,z.rest);
 }
 function timeTask(name,variant,steps,caps=[]){return {id:id(),name,variant,context:'',setup:'',kind:'timed',caps,hard:false,goal:'maintenance',steps,n:steps.length,at:0,logs:[],archive:[],status:'pending',clock:null,summary:null};}
@@ -73,6 +85,26 @@ function mobility(){return timeTask('Mobility','mobility',[step('work','Hips & a
 function estimateTask(t){return t.steps.reduce((a,z)=>a+(z.sec||((z.unit==='attempt'||z.unit==='catch')?75:z.unit==='per side'?90:60)),0);}
 function transition(a,b){if(!a||!b)return 0;if(b.variant==='mobility')return 60;if(a.hard||b.hard)return 180;if(a.variant==='warm')return 90;return 120;}
 function planTime(ts){return ts.reduce((a,t,i)=>a+estimateTask(t)+transition(ts[i-1],t),120);}
+// Estimates include prescribed intra-block rests and the transition before the block;
+// warm-up is shown separately. These are not active time-on-wall measurements.
+function allocation(ts){let out={warm:0,climbing:0,finger:0,supplementary:0,other:0,total:planTime(ts)};ts.forEach((t,i)=>{let sec=estimateTask(t)+transition(ts[i-1],t);if(t.variant==='warm')out.warm+=sec;else if(t.kind==='climb'&&t.variant!=='finger')out.climbing+=sec;else if(t.variant==='finger')out.finger+=sec;else if(t.kind==='strength')out.supplementary+=sec;else out.other+=sec;});return out;}
+function hardAttemptBudget(s,g,now){
+ const ctx=g.id+'|'+g.comfort+'|'+g.working+'|'+g.project;
+ const h=s.sessions.filter(x=>x.ended&&x.mode==='normal'&&+new Date(x.date)<=+now&&x.tasks.some(t=>['limit','project'].includes(t.variant)&&t.context===ctx&&completedWork(t).length)).sort((a,b)=>a.date.localeCompare(b.date)).map(x=>{let ts=x.tasks.filter(t=>['limit','project'].includes(t.variant)&&t.context===ctx);let n=ts.reduce((q,t)=>q+t.logs.filter(l=>l.kind==='work'&&l.recorded).length,0);return {n,ok:x.recovery==='normal'&&ts.every(t=>t.status==='done'&&t.summary?.quality==='good'&&t.logs.filter(l=>l.kind==='work'&&l.recorded).length===t.n&&!t.archive.length)};});
+ let a=h.at(-1),b=h.at(-2);if(!a)return s.profile.experience==='experienced'?6:5;if(!a.ok)return Math.max(2,Math.min(4,a.n||3));if(b?.ok&&a.n===b.n)return Math.min(7,Math.max(4,a.n+1));return Math.max(2,Math.min(7,a.n));
+}
+function gradeEvidence(s,g){
+ let rows=new Map(), gradeKeys=new Set(g.grades), eligible=0;
+ for(let x of s.sessions){if(!x.ended||x.mode!=='normal'||x.recovery!=='normal'||x.gym?.id!==g.id||x.gym.scale!==g.scale||JSON.stringify(x.gym.grades)!==JSON.stringify(g.grades))continue;let counted=false;
+  for(let t of x.tasks){if(t.status!=='done'||t.archive.length||!t.summary||t.summary.quality!=='good'||t.kind!=='climb'||t.variant==='project')continue;
+   for(let a of t.logs){if(a.kind!=='work'||!a.recorded||!gradeKeys.has(a.grade)||!a.problem?.trim()||a.novel!=='new'||a.outcome!=='complete')continue;
+    let p=a.grade+'|'+a.problem.trim().toLowerCase();if(!rows.has(p)){rows.set(p,{grade:a.grade,session:x.id});counted=true;}
+   }
+  }if(counted)eligible++;
+ }
+ let working=[...rows.values()].filter(r=>r.grade===g.working),sessions=new Set(working.map(r=>r.session));
+ return {newWorkingSends:working.length,sessions:sessions.size,eligibleSessions:eligible,suggestion:working.length>=3&&sessions.size>=2?'Several distinct new working-grade problems have been completed with control. Reassess your working level using unfamiliar problems; no automatic grade change.':''};
+}
 function intentFor(s,g,now,pref){if(pref&&Object.hasOwn(INTENTS,pref))return pref;let n=s.days.length,w=inWeek(s.sessions,now).filter(x=>x.mode!=='rest'&&x.tasks.some(t=>completedWork(t).length)).length;let cv=exposure(s,now,14),special=cv.power.sessions<=cv.dynamic.sessions?'power':'dynamic';let sequence=n<=2?['mixed','aero']:n===3?['mixed','aero',special]:['limit','aero',special,'mixed'];if(s.profile.priority==='endurance'&&n>2)sequence=['aero','mixed','power','limit'];if(s.profile.priority==='dynamic'&&n>2)sequence=['dynamic','aero','mixed','limit'];return sequence[w%sequence.length];}
 function createPlan(s,{gymId,minutes,readiness='normal',intent='',now=new Date()}={}){
  let g=gymOf(s,gymId),m=Math.round(finite(minutes,20,180,s.minutes)),requested=intentFor(s,g,now,intent),chosen=requested,reasons=[],hasWall=g.equipment.includes('wall'),recent=hardRecent(s,now),light=readiness==='tired'||readiness==='unknown',unfamiliar=!g.comfort||!g.working;
@@ -82,33 +114,90 @@ function createPlan(s,{gymId,minutes,readiness='normal',intent='',now=new Date()
  else if(unfamiliar){chosen='calibrate';reasons.push('No working and comfortable grades confirmed at this gym; begin with familiarisation.');}
  else if(light||recent&&['limit','dynamic','power'].includes(chosen)){chosen='recovery';reasons.push(light?'Readiness is uncertain or low; use a lower-load session.':'A demanding climbing exposure was recorded within 48 hours; hard climbing is deferred.');}
  else if(['unknown','new'].includes(s.profile.experience)&&['limit','dynamic','power'].includes(chosen)){chosen='calibrate';reasons.push('Training experience is unconfirmed; use manageable climbing until assessed.');}
+ if(hasWall&&chosen==='home'){chosen=light?'recovery':'mixed';reasons.push('This gym has a climbing wall; choose a home profile for strength-only training.');}
  if(chosen==='recovery')light=true;
- let tasks=[warm(g,!hasWall)],deferred=[],append=t=>{if(!t)return false;if(planTime([...tasks,t])<=m*60){tasks.push(t);return true;}deferred.push(t.name);return false;},cov=exposure(s,now);
- const missing=[];
- function addStrength(key,opts={}){let t=strength(s,g,key,opts);if(!t){missing.push(CAP[key]);return;}append(t);}
- if(hasWall){if(chosen==='calibrate')append(climb(s,g,'calibration'));else if(chosen==='recovery')append(climb(s,g,'technique',2));else if(chosen==='aero')append(climb(s,g,'aero'));else if(chosen==='dynamic')append(climb(s,g,'dynamic'));else if(chosen==='power')append(climb(s,g,'power'));else if(chosen==='mixed')append(climb(s,g,'technique',2));else if(chosen==='limit'){
-   if(s.profile.priority==='finger'&&s.profile.fingerEligible&&s.profile.experience==='experienced'&&g.equipment.includes('hangboard')&&!recent){append(climb(s,g,'finger'));append(climb(s,g,'technique',2));reasons.push('Supported holds replace hard bouldering today; no added maximal finger work.');}
-   else append(climb(s,g,'limit',m<60?3:4));
- }}
- // Protect broad strength coverage over a rolling seven days; avoid concentrated upper-body work after hard loading.
- const lower=['knee','hip','calf'],upper=['push','row','pull'],other=['core','shoulder'];
- let hard=tasks.some(t=>t.hard), order;
- if(chosen==='home'||chosen==='aero'||chosen==='mixed')order=[...lower.slice(0,2),...upper,...other,'calf'];
- else if(chosen==='recovery'||chosen==='calibrate')order=['knee','hip','push','core','shoulder','calf','row','pull'];
- else order=['knee','hip','core','push','shoulder','calf','row','pull'];
- let allowed=order.filter(key=>!( (hard||recent||light)&&['pull','row'].includes(key))&&!(light&&['push','shoulder'].includes(key)));
- // Give previously neglected capacities earlier positions; rotate ties by exercise-order.
- if(!hard&&!light)allowed.sort((a,b)=>cov[a].sessions-cov[b].sessions||order.indexOf(a)-order.indexOf(b));
- if(chosen==='mixed'&&!recent&&!light)allowed=['pull','row',...allowed.filter(k=>!['pull','row'].includes(k))];
- let maxStrength=m<45?1:m<65?2:m<90?3:5;
- if(light)maxStrength=Math.min(maxStrength,2);
- for(const key of allowed){if(tasks.filter(t=>t.kind==='strength').length>=maxStrength){deferred.push(CAP[key]);continue;}addStrength(key,{light,maintenance:(key==='knee'&&s.profile.baseline.pistol>=5)||cov[key].sessions>=2});}
- if(m>=45)append(mobility());
+ let tasks=[warm(g,!hasWall)],deferred=[],cov=exposure(s,now),missing=[];
+ const can=t=>!!t&&planTime([...tasks,t])<=m*60;
+ const append=t=>{if(!t)return false;if(can(t)){tasks.push(t);return true;}deferred.push(t.name);return false;};
+ // Reserve time for the primary climbing block before optionally adding a preceding drill.
+ const skillKinds=['calibration','technique','footwork','beta','tension','volume','transfer'];
+ let skillBudget=light?4:['unknown','new'].includes(s.profile.experience)?5:s.profile.experience==='experienced'?10:8,skillUsed=0;
+ let priorSkill=s.sessions.filter(x=>x.ended&&x.policy==='climbing-first'&&x.gym?.id===g.id&&x.mode==='normal'&&+new Date(x.date)<=+now&&x.tasks.some(t=>skillKinds.includes(t.variant))).sort((a,b)=>a.date.localeCompare(b.date)).map(x=>{let ts=x.tasks.filter(t=>skillKinds.includes(t.variant));return {n:ts.reduce((v,t)=>v+t.logs.filter(l=>l.kind==='work'&&l.recorded).length,0),ok:x.recovery==='normal'&&ts.every(t=>t.status==='done'&&t.summary?.quality==='good'&&!t.archive.length&&t.logs.filter(l=>l.kind==='work'&&l.recorded).length===t.n)};});
+ let sa=priorSkill.at(-1),sb=priorSkill.at(-2);
+ if(!light&&sa){if(!sa.ok&&sa.n>0)skillBudget=Math.max(3,Math.min(skillBudget,sa.n));else if(sa.ok&&sb?.ok&&sa.n===sb.n)skillBudget=Math.min(12,Math.max(skillBudget,sa.n+1));}
+ const drill=(kind,n)=>climb(s,g,kind,n);
+ function fitMain(kind,n){for(let k=n;k>=1;k--){let t=drill(kind,k);if(can(t))return t;}return null;}
+ function addFit(kind,n,min=1){if(skillKinds.includes(kind))n=Math.min(n,skillBudget-skillUsed);for(let k=n;k>=min;k--){let t=drill(kind,k);if(can(t)){tasks.push(t);if(skillKinds.includes(kind))skillUsed+=k;return true;}}return false;}
+ function beforeMain(pre,main){let n=Math.min(skillBudget-skillUsed-(main&&skillKinds.includes(main.variant)?main.n:0),m>=75?3:2);if(n<1)return false;let x=drill(pre,n);if(main&&planTime([...tasks,x,main])<=m*60){tasks.push(x);skillUsed+=n;return true;}return false;}
+ if(hasWall){
+  if(chosen==='calibrate'){
+   addFit('calibration',m>=60?4:3);
+   if(!light&&m>=35)addFit('footwork',m>=75?4:2,2);
+   if(!light&&m>=60)addFit('beta',3,2);
+  }else if(chosen==='recovery'){
+   addFit('technique',m>=50?4:2);
+   if(m>=50)addFit('footwork',2,2);
+  }else if(chosen==='mixed'){
+   let main=fitMain('volume',Math.min(skillBudget,m>=60?4:2));if(main){beforeMain('beta',main);if(can(main)){tasks.push(main);skillUsed+=main.n;}}
+   addFit('footwork',m>=60?3:2,1);
+   if(m>=65)addFit('tension',3,2);
+   if(m>=90)addFit('transfer',3,2);
+  }else if(chosen==='limit'){
+   let useFinger=s.profile.priority==='finger'&&s.profile.fingerEligible&&s.profile.experience==='experienced'&&g.equipment.includes('hangboard')&&!recent&&m>=60;
+   if(useFinger){
+    const main=fitMain('finger',3);
+    // Keep actual climbing primary: easy skill work before holds; no hard project after.
+    addFit('beta',3,2);addFit('footwork',4,2);
+    if(main)append(main);if(m>=90)addFit('tension',3,2);
+    reasons.push('Supported holds replace hard projecting; technique remains the primary climbing work today.');
+   }else{
+    let budget=Math.min(hardAttemptBudget(s,g,now),m<45?3:m<60?4:7);
+    let projectN=g.project&&g.project!==g.working&&m>=45&&budget>=4?Math.min(2,Math.floor(budget/3)):0;
+    let main=fitMain('limit',Math.max(1,budget-projectN));
+    if(main){beforeMain('beta',main);append(main);}
+    if(projectN&&main&&main.n+projectN<=budget)addFit('project',projectN);
+    if(m>=50)addFit('footwork',m>=80?4:2,2);
+    if(m>=75)addFit('tension',3,2);
+    if(m>=100)addFit('transfer',3,2);
+    let e=gradeEvidence(s,g);if(e.suggestion)reasons.push(e.suggestion);
+   }
+  }else{
+   let n=chosen==='aero'?2:chosen==='dynamic'?5:4, main=fitMain(chosen,n);
+   if(main){beforeMain(chosen==='dynamic'?'tension':'footwork',main);append(main);}
+   if(m>=50)addFit(chosen==='aero'?'beta':'transfer',m>=80?4:2,2);
+   if(m>=75)addFit(chosen==='dynamic'?'footwork':'tension',3,2);
+   if(chosen==='aero'&&m>=100)addFit('transfer',3,2);
+  }
+  // On very short visits, preserve a small climbing block rather than substituting body exercises.
+  if(!tasks.some(t=>t.kind==='climb'&&t.variant!=='finger'))addFit('technique',1);
+ }
+ // Supplementary strength is deliberately bounded by actual planned climbing time.
+ // Rotate lower-body and upper/core coverage over sessions, without adding hard upper-body
+ // pulling immediately following demanding finger work. No time quota is imposed.
+ let hard=tasks.some(t=>t.hard),a=allocation(tasks),strengthCap=hasWall?Math.min(Math.floor(m*60*.25),Math.floor(a.climbing*.50)):m*60;
+ let supplementUsed=0,maxStrength=!hasWall?6:light?0:m<45?1:a.climbing>=3600?3:2;
+ if(chosen==='calibrate'&&!light)maxStrength=Math.min(1,maxStrength);
+ const lower=['knee','hip','calf'],upper=['pull','row','push','core','shoulder'];
+ const sortCoverage=keys=>keys.slice().sort((x,y)=>cov[x].sessions-cov[y].sessions||keys.indexOf(x)-keys.indexOf(y));
+ let legs=sortCoverage(lower),top=sortCoverage(upper.filter(k=>!((hard||recent||light)&&['pull','row'].includes(k))&&!(light&&['push','shoulder'].includes(k))));
+ if(chosen==='mixed'&&!recent&&!light&&cov.pull.sessions<2)top=['pull',...top.filter(k=>k!=='pull')];
+ let order=chosen==='mixed'?[top[0],legs[0],...top.slice(1),...legs.slice(1)]:[legs[0],top[0],legs[1],...top.slice(1),...legs.slice(2)];
+ let count=0;
+ for(const key of order.filter(Boolean)){
+   if(count>=maxStrength)break;
+   let t=strength(s,g,key,{light,maintenance:(key==='knee'&&s.profile.baseline.pistol>=5)||cov[key].sessions>=2});
+   if(!t){missing.push(CAP[key]);continue;}
+   let cost=estimateTask(t)+transition(tasks.at(-1),t);
+   if(supplementUsed+cost>strengthCap||!can(t)){deferred.push(CAP[key]);continue;}
+   tasks.push(t);supplementUsed+=cost;count++;
+ }
+ if(m>=45&&(!hasWall||!light)&&can(mobility()))tasks.push(mobility());
+ if(hasWall)reasons.unshift('Climbing and movement practice take priority. Supplementary work is limited and rotated across visits; stop or shorten the session if quality declines.');
  if(tasks.length===1)reasons.push('Available time/equipment may only permit warm-up. Add a suitable exercise or choose a longer session.');
  if(missing.length)reasons.push('No confirmed equipment for: '+[...new Set(missing)].join(', ')+'.');
  if(deferred.length)reasons.push('Deferred to protect time or recovery: '+[...new Set(deferred)].join(', ')+'.');
  if(planTime(tasks)>m*60&&tasks.length===1)reasons.push('Estimated warm-up exceeds session time; shorten or rest rather than rushing.');
- return {gym:clone(g),intent:chosen,requested,minutes:m,mode:light||chosen==='recovery'?'easy':'normal',tasks,reasons,estimated:Math.ceil(planTime(tasks)/60)};
+ return {policy:'climbing-first',gym:clone(g),intent:chosen,requested,minutes:m,mode:light||chosen==='recovery'?'easy':'normal',tasks,reasons,estimated:Math.ceil(planTime(tasks)/60)};
 }
 function sessionFrom(plan,now=new Date()){return {...clone(plan),id:id(),date:now.toISOString(),ended:plan.mode==='rest',finishedAt:plan.mode==='rest'?now.toISOString():null,recovery:plan.mode==='normal'?'normal':'unknown',selected:0,transition:null,notes:'',readiness:plan.mode};}
 function summarize(t,quality='unknown',effort=null,setup=''){
@@ -116,12 +205,14 @@ function summarize(t,quality='unknown',effort=null,setup=''){
  if(quality==='poor'||(t.kind==='strength'&&effort!==null&&effort<1))outcome='reduce';
  else if(t.kind==='strength'){if(complete&&!adequate)outcome='reduce';else if(adequate&&clean&&effort>=2&&effort<=4&&setup.trim())outcome='pass';}
  else if(t.variant==='aero'){if(effort>=5||complete&&!adequate)outcome='reduce';else if(adequate&&clean&&effort!==null&&effort<=3&&setup.trim())outcome='pass';}
+ else if(t.variant==='power'){let moveCounts=logs.map(x=>Number(x.moves)||0),retention=moveCounts[0]>0?moveCounts.at(-1)/moveCounts[0]:0;if(effort!==null&&effort>=8||complete&&!adequate||moveCounts[0]>0&&retention<.6)outcome='reduce';else if(adequate&&clean&&w.length>=2&&effort!==null&&effort<=7&&retention>=.8&&moveCounts.every(v=>v>0)&&setup.trim())outcome='pass';}
  else if(t.variant==='finger'&&effort!==null&&effort>=8)outcome='reduce';
  // Climbing attempts are practice/outcomes, not an automatic grade increase.
- return {outcome,actual,n:w.length,logged:logs.length,quality,effort,setup,complete,moves:logs.reduce((a,x)=>a+(x.moves||0),0),sends:logs.filter(x=>x.outcome==='complete').length,target:t.target};
+ return {outcome,actual,n:w.length,logged:logs.length,quality,effort,setup,complete,moves:logs.reduce((a,x)=>a+(x.moves||0),0),bestLink:Math.max(0,...logs.map(x=>x.moves||0)),sends:logs.filter(x=>x.outcome==='complete').length,target:t.target};
 }
 function restartTask(t,now=new Date()){if(t.clock&&(t.clock.started||t.clock.acc>0)&&t.hard)t.exposureUncertain=true;if(t.logs.length||t.at||t.summary||t.status!=='pending')t.archive.push({date:now.toISOString(),logs:clone(t.logs),summary:clone(t.summary),status:t.status,at:t.at});t.at=0;t.logs=[];t.status='pending';t.summary=null;t.clock=null;t.doneAt=null;}
 function tracked(s){let data=[];for(const x of s.sessions)for(const t of x.tasks){if(!t.summary||!t.summary.logged)continue;data.push({date:x.date,gym:x.gym?.name||'',variant:t.variant,context:t.context,name:t.name,setup:t.setup,metric:t.unit,summary:t.summary,comparable:t.status==='done'&&x.ended&&x.mode==='normal'&&x.recovery!=='poor'&&!t.archive.length&&!!t.setup});}return data.sort((a,b)=>a.date.localeCompare(b.date));}
 function trend(s,now=new Date()){let groups={};for(const r of tracked(s)){let key=[r.variant,r.context,r.setup].join('|');(groups[key]??=[]).push(r);}return Object.values(groups).map(a=>{let z=a.at(-1),b=a.filter(x=>x.comparable);let last=b.at(-1),prev=b.at(-2),older=b.at(-3),status='Insufficient comparable data';if(last&&prev){let cmp=last.summary.n===prev.summary.n&&last.summary.target===prev.summary.target;if(cmp&&last.summary.outcome==='reduce'&&prev.summary.outcome==='reduce')status='Review recovery or dose';else if(last.summary.outcome==='pass'&&prev.summary.outcome==='pass'&&cmp)status='Repeated targets met';else status='Continue observing';if(older&&+new Date(last.date)-+new Date(older.date)>=28*DAY&&last.summary.actual===prev.summary.actual&&prev.summary.actual===older.summary.actual&&last.summary.n===older.summary.n&&last.summary.n===prev.summary.n&&last.summary.target===older.summary.target&&cmp)status='Review training emphasis';}return {last:z,status,records:a};});}
-return {VERSION,KEY,CAP,EQUIP,INTENTS,DAY_NAMES,lib,blank,normalize,validState,normalGym,gymOf,active,localDate,weekStart,inWeek,hardRecent,exposure,estimateTask,transition,planTime,createPlan,sessionFrom,summarize,restartTask,tracked,trend,completedWork,id};
+return {VERSION,KEY,CAP,EQUIP,INTENTS,DAY_NAMES,lib,blank,normalize,validState,normalGym,gymOf,active,localDate,weekStart,inWeek,hardRecent,exposure,estimateTask,transition,planTime,allocation,gradeEvidence,hardAttemptBudget,createPlan,sessionFrom,summarize,restartTask,tracked,trend,completedWork,id};
 });
+
