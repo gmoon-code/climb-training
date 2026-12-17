@@ -51,3 +51,38 @@ assert(C.gradeEvidence(newer,newer.gyms[0]).suggestion);
 const other=C.normalGym({id:'other',name:'Other',grades:['Pink','Red','Brown'],comfort:'Pink',working:'Red',project:'Brown',equipment:['wall','floor']});
 assert.equal(C.gradeEvidence(newer,other).newWorkingSends,0);
 console.log('Climbing-first tests passed: planned wall work, accessory cap, prioritisation, projecting, evidence isolation and cautious repeat-attempt progression.');
+
+// Calendar uses dates and real records, not generated completions.
+const calendar=setup(),day='2026-12-17';calendar.schedule={start:day,overrides:{}};
+const cw=C.calendarRows(calendar,{from:'2026-12-14',to:'2026-12-20',now});
+assert.equal(cw.length,7);assert.equal(cw[0].status,'Before plan');assert.equal(C.dayPlan(calendar,day,now).planned,true);
+const cycle=C.calendarRows(calendar,{from:'2026-12-14',to:'2027-03-07',now});
+assert.equal(cycle.length,84);assert.equal(C.cycleInfo(calendar,'2027-01-25',now).phase.name,'Reduced load');
+assert.equal(C.cycleInfo(calendar,'2027-03-08',now).cycle,2);
+assert(cycle.filter(r=>r.week===7&&r.planned).every(r=>r.intent==='recovery'&&r.minutes<calendar.minutes));
+for(let i=1;i<cycle.length;i++){const prior=cycle[i-1],current=cycle[i];assert(!['limit','dynamic','power'].includes(prior.intent)||!['limit','dynamic','power'].includes(current.intent),'adjacent hard days');}
+for(let r of cycle)assert.deepEqual(C.dayPlan(calendar,r.date,now),r,'day and cycle consistent');
+assert.equal(C.calendarRows(calendar,{from:'2026-12-32',now}).length,0);
+assert.equal(C.parseDay('2027-02-29'),null);
+assert.equal(C.parseDay('2028-02-29').getDate(),29);
+let before=JSON.stringify(calendar);
+for(let r of cycle.filter(r=>r.planned&&r.date>=day)){let plan=C.forecastSession(calendar,r,now);assert(plan&&plan.estimated<=r.minutes);assert(plan.tasks.some(t=>t.kind==='climb'&&t.variant!=='finger'));}
+assert.equal(JSON.stringify(calendar),before,'forecast must not create data');
+const dest='2026-12-18';assert(!C.moveDay(calendar,day,'2026-12-19',now),'cannot overwrite training');
+assert(C.moveDay(calendar,day,dest,now));assert(!C.dayPlan(calendar,day,now).planned);assert(C.dayPlan(calendar,dest,now).planned);
+assert(C.setDay(calendar,dest,{intent:'aero',minutes:45,gymId:calendar.gymId},now));assert.equal(C.dayPlan(calendar,dest,now).minutes,45);
+assert(!C.setDay(calendar,'2026-12-16',{rest:true},now),'no past edits');
+let normalized=C.normalize(JSON.parse(JSON.stringify(calendar)));assert.equal(C.dayPlan(normalized,dest,now).minutes,45);assert.equal(normalized.schedule.start,day);
+let legacy=C.blank();delete legacy.schedule;let migrated=C.normalize(legacy);assert(migrated.schedule.start&&migrated.schedule.overrides);
+assert(C.setDay(calendar,dest,null,now));assert(!C.dayPlan(calendar,dest,now).planned);
+assert(C.setDay(calendar,day,null,now));let prescribed=C.dayPlan(calendar,day,now),session=C.sessionFrom(C.forecastSession(calendar,prescribed,now),now);
+assert.equal(session.recovery,'unknown');calendar.sessions.push(session);
+assert.equal(C.dayPlan(calendar,day,now).status,'In progress');assert(!C.setDay(calendar,day,{rest:true},now));assert.equal(C.forecastSession(calendar,C.dayPlan(calendar,day,now),now),null);
+session.ended=true;session.finishedAt=now.toISOString();session.recovery='poor';
+let work=session.tasks.find(t=>t.kind==='climb');work.logs.push({kind:'work',recorded:true,actual:1,outcome:'complete'});
+assert.equal(C.dayPlan(calendar,day,now).status,'Logged');assert.equal(C.dayPlan(calendar,'2026-12-19',now).intent,'recovery');
+assert.equal(C.dayPlan(calendar,'2026-12-19',now).light,true);
+let late=setup();late.schedule={start:day,overrides:{}};let old=C.sessionFrom(C.createPlan(late,{intent:'limit',now:new Date(+now-3*86400000)}),new Date(+now-3*86400000));old.ended=true;old.finishedAt=old.date;old.tasks.find(t=>t.hard).logs=[{kind:'work',recorded:true,actual:0,outcome:'miss'}];late.sessions.push(old);
+let future=C.dayPlan(late,'2027-01-04',now);
+assert.equal(future.intent,'limit');assert.equal(C.forecastSession(late,future,now).intent,'limit','future preview must not assume a long break without future records');
+console.log('Calendar tests passed: cycles, consistent date views, rest separation, future previews, schedule edits, move conflicts, recovery, no phantom logs and old backup migration.');
