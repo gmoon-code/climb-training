@@ -84,7 +84,7 @@ assert.equal(C.dayPlan(calendar,day,now).status,'Logged');assert.equal(C.dayPlan
 assert.equal(C.dayPlan(calendar,'2026-12-19',now).light,true);
 let late=setup();late.schedule={start:day,overrides:{}};let old=C.sessionFrom(C.createPlan(late,{intent:'limit',now:new Date(+now-3*86400000)}),new Date(+now-3*86400000));old.ended=true;old.finishedAt=old.date;old.tasks.find(t=>t.hard).logs=[{kind:'work',recorded:true,actual:0,outcome:'miss'}];late.sessions.push(old);
 let future=C.dayPlan(late,'2027-01-04',now);
-assert.equal(future.intent,'limit');assert.equal(C.forecastSession(late,future,now).intent,'limit','future preview must not assume a long break without future records');
+assert.equal(future.intent,'assess');assert.equal(C.forecastSession(late,future,now).intent,'assess','future preview must not assume a long break without future records');
 console.log('Calendar tests passed: cycles, consistent date views, rest separation, future previews, schedule edits, move conflicts, recovery, no phantom logs and old backup migration.');
 
 // Climbing performance and movement focus are based on actual distinct problems,
@@ -126,3 +126,48 @@ for(let i=0;i<2;i++){let date=new Date(+now-(i?3:7)*86400000),x=C.sessionFrom(C.
 assert(C.onWallEvidence(reviewAthlete,rg,now).review.ready);assert.equal(rg.working,'Red');assert.equal(rg.target,'Brown');
 let allHistory=JSON.stringify(reviewAthlete);C.createPlan(reviewAthlete,{intent:'limit',minutes:90,now});assert.equal(JSON.stringify(reviewAthlete),allHistory);
 console.log('Grade review is descriptive and never promotes or mutates the athlete profile.');
+
+// Fixed four-week reviews. Simulated histories are test fixtures only; never stored in the app.
+const checkNow=new Date('2026-12-17T12:00:00');
+function reviewFixture(first=[1,1],second=[3,3]){
+ const s=setup(),g=s.gyms[0];s.schedule={start:'2026-10-05',overrides:{}};g.equipment.push('overhang','slab');g.target='Brown';
+ let weeks=[['2026-10-12','2026-10-19'],['2026-11-09','2026-11-16']];
+ for(let w=0;w<2;w++)for(let v=0;v<2;v++){
+  const when=new Date(weeks[w][v]+'T12:00:00'),donor=setup(),x=C.sessionFrom(C.createPlan(donor,{intent:'assess',minutes:90,now:when}),when),t=x.tasks.find(t=>t.variant==='assessment');
+  Object.assign(x,{ended:true,finishedAt:x.date,recovery:'normal',gym:JSON.parse(JSON.stringify(g))});
+  t.logs=['vertical','overhang'].flatMap((style,k)=>Array.from({length:2},(_,j)=>{let i=v*2+j,success=i<(w?second:first)[k];return {kind:'work',recorded:true,actual:success?1:0,outcome:success?'complete':'miss',problem:w+'-'+style+'-'+i,grade:g.working,style,novel:'new'};}));
+  t.status='done';t.at=t.steps.length;t.summary=C.summarize(t,'good',null,'same gym');s.sessions.push(x);
+ }
+ return s;
+}
+let gaining=reviewFixture(),gainingResult=C.reviewTraining(gaining,gaining.gyms[0],checkNow);
+assert.equal(gainingResult.period.number,3);assert.equal(gainingResult.period.next,'2026-12-28');assert.equal(gainingResult.period.start,'2026-11-30');assert.equal(gainingResult.current.n,0);
+assert.equal(gainingResult.action,'progress');assert.equal(gainingResult.last.n,8);assert.equal(gainingResult.prior.n,8);assert(gainingResult.styles.every(x=>x.signal==='higher'));
+let initial=C.reviewTraining(gaining,gaining.gyms[0],new Date('2026-10-20T12:00:00'));assert.equal(initial.action,'collect');assert.equal(initial.last,null);
+const priorSnapshot=JSON.stringify(gaining);let gainPlan=C.createPlan(gaining,{intent:'mixed',minutes:120,now:checkNow});assert.equal(gainPlan.review.action,'progress');assert.equal(gaining.gyms[0].working,'Red');assert.equal(JSON.stringify(gaining),priorSnapshot,'review generation must not mutate or fabricate records');
+let uneven=reviewFixture([1,3],[3,1]),ug=uneven.gyms[0],u=C.reviewTraining(uneven,ug,checkNow);assert.equal(u.action,'terrain');assert.equal(u.focusStyle,'overhang');
+// Include actual recent training so the return-after-break guard does not prevent practice.
+let latestDate=new Date('2026-12-13T12:00:00'),recentX=C.sessionFrom(C.createPlan(setup(),{intent:'mixed',minutes:90,now:latestDate}),latestDate);
+recentX.ended=true;recentX.finishedAt=recentX.date;recentX.recovery='normal';recentX.gym=JSON.parse(JSON.stringify(ug));recentX.tasks.find(t=>t.kind==='climb').logs.push({kind:'work',recorded:true,actual:1,outcome:'complete'});uneven.sessions.push(recentX);
+let focused=C.createPlan(uneven,{intent:'mixed',minutes:120,now:checkNow});assert(focused.tasks.some(t=>t.variant==='volume'&&t.steps.some(z=>z.text.includes('overhang problem'))));assert(focused.reasons.some(r=>r.includes('Four-week review')));
+let otherGym=C.normalGym({...ug,id:'elsewhere'});assert.equal(C.reviewTraining(uneven,otherGym,checkNow).action,'collect');
+let plateau=reviewFixture([2,2],[2,2]),pg=plateau.gyms[0];
+assert.equal(C.reviewTraining(plateau,pg,checkNow).action,'transfer');
+for(const [index,date] of ['2026-10-15','2026-10-23','2026-11-12','2026-11-20'].entries()){
+ let d=new Date(date+'T12:00:00'),x=C.sessionFrom(C.createPlan(setup(),{intent:'mixed',minutes:120,now:d}),d),t=x.tasks.find(t=>t.kind==='strength');assert(t);
+ x.gym=JSON.parse(JSON.stringify(pg));x.ended=true;x.finishedAt=x.date;x.recovery='normal';t.status='done';t.setup='same load and equipment';t.summary={quality:'good',outcome:'pass',complete:true,actual:index<2?8:12,n:2,logged:2};plateau.sessions.push(x);
+}
+let pr=C.reviewTraining(plateau,pg,checkNow);assert(pr.doseGains.length);assert.equal(pr.action,'transfer');assert(pr.reason.includes('strength doses'));
+let insufficient=reviewFixture();insufficient.sessions[0].tasks.find(t=>t.variant==='assessment').logs.forEach(z=>z.novel='practised');
+assert.equal(C.reviewTraining(insufficient,insufficient.gyms[0],checkNow).action,'collect','do not mark a change using too little comparable data');
+let tired=reviewFixture(),tg=tired.gyms[0];function recoveryLog(day,recovery){let d=new Date(day+'T10:00:00');tired.sessions.push({id:C.id(),date:d.toISOString(),finishedAt:d.toISOString(),gym:JSON.parse(JSON.stringify(tg)),intent:'external',mode:'external',ended:true,minutes:40,estimated:40,tasks:[],recovery,externalHard:false});}
+recoveryLog('2026-12-10','poor');recoveryLog('2026-12-12','poor');recoveryLog('2026-12-12','poor');assert.equal(C.recoveryReview(tired,checkNow).poor,2);
+assert.equal(C.reviewTraining(tired,tg,checkNow).action,'recovery');
+let reducedPlan=C.createPlan(tired,{intent:'limit',now:checkNow,minutes:120});assert.equal(reducedPlan.mode,'easy');assert(reducedPlan.minutes<120);assert(!reducedPlan.tasks.some(t=>t.hard));assert(reducedPlan.estimated<=reducedPlan.minutes);
+assert.equal(C.createPlan(tired,{intent:'limit',readiness:'pain',now:checkNow}).mode,'rest');
+let near=C.dayPlan(tired,C.localDate(checkNow),checkNow);assert.equal(near.intent,'recovery');assert(near.light);
+recoveryLog('2026-12-13','normal');recoveryLog('2026-12-14','unknown');assert(C.recoveryReview(tired,checkNow).repeat);recoveryLog('2026-12-15','normal');assert(!C.recoveryReview(tired,checkNow).repeat);
+assert.equal(C.reviewTraining(tired,tg,checkNow).action,'progress');
+let far=C.createPlan(tired,{intent:'mixed',now:new Date('2027-01-01T12:00:00'),asOf:checkNow});assert(!far.tasks.some(t=>t.kind==='climb'&&t.variant==='assessment'),'future preview does not invent a review or logs');
+let checkpoint=C.calendarRows(gaining,{from:'2026-11-30',to:'2026-12-27',now:checkNow});assert(checkpoint.some(r=>r.week===12&&r.planned&&r.nominal==='assess'));
+console.log('Four-week review simulations passed: fixed checkpoints, same-style gains/decline/plateau, supporting dose observations, insufficient evidence, gym isolation, terrain guidance, repeat recovery, pain priority, and preview immutability.');

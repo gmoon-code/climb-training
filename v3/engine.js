@@ -114,7 +114,7 @@ function onWallEvidence(s,g,now=new Date()){
  for(const x of s.sessions.filter(x=>x.ended&&gymMatch(x,g)&&+new Date(x.date)<=+now).sort((a,b)=>a.date.localeCompare(b.date))){
   for(const t of x.tasks){if(t.kind!=='climb'||t.unit!=='attempt')continue;
    for(const a of actuals(t)){if(!g.grades.includes(a.grade)||!['complete','partial','miss'].includes(a.outcome))continue;
-    const problem=safe(a.problem,120).toLowerCase(),key=problem?a.grade+'|'+problem:'',row={date:x.date,session:x.id,grade:a.grade,problem,key,style:Object.hasOwn(STYLES,a.style)?a.style:'',limiter:Object.hasOwn(LIMITERS,a.limiter)?a.limiter:'',outcome:a.outcome,novel:a.novel,variant:t.variant,archived:!t.logs.includes(a),recovery:x.recovery,quality:t.summary?.quality};
+    const problem=safe(a.problem,120).toLowerCase(),key=problem?a.grade+'|'+problem:'',row={date:x.date,session:x.id,grade:a.grade,problem,key,style:Object.hasOwn(STYLES,a.style)?a.style:'',limiter:Object.hasOwn(LIMITERS,a.limiter)?a.limiter:'',mode:x.mode,finishedAt:x.finishedAt||x.date,outcome:a.outcome,novel:a.novel,variant:t.variant,archived:!t.logs.includes(a),recovery:x.recovery,quality:t.summary?.quality};
     // actuals returns the same log objects (including archived references).
     let v=gradeMap.get(a.grade)||{grade:a.grade,attempts:0,completedAttempts:0,known:new Set(),sends:new Set()};v.attempts++;if(key)v.known.add(key);if(a.outcome==='complete'){v.completedAttempts++;if(key)v.sends.add(key);}gradeMap.set(a.grade,v);
     if(key&&!first.has(key))first.set(key,row);
@@ -138,7 +138,7 @@ function onWallEvidence(s,g,now=new Date()){
  const review={n:working.length,sends:sent.length,styles:new Set(sent.map(r=>r.style)).size,sessions:new Set(sent.map(r=>r.session)).size};
  // A review prompt only, not a scientifically validated criterion for a grade change.
  review.ready=review.n>=6&&review.sends/review.n>=2/3&&review.styles>=2&&review.sessions>=2;
- return {grades:results,styles,focus,review,links:[...links.values()].sort((a,b)=>b.best-a.best).slice(0,8),unfamiliar:samples.filter(r=>r.grade===g.working&&+now-new Date(r.date)<=28*DAY).length};
+ return {grades:results,styles,focus,review,samples,links:[...links.values()].sort((a,b)=>b.best-a.best).slice(0,8),unfamiliar:samples.filter(r=>r.grade===g.working&&+now-new Date(r.date)<=28*DAY).length};
 }
 function gradeEvidence(s,g){
  let rows=new Map(), gradeKeys=new Set(g.grades), eligible=0;
@@ -179,11 +179,78 @@ function cycleInfo(s,date=localDate(),now=new Date()){
  let start=normalSchedule(s.schedule,s,now).start,anchor=localDate(weekStart(parseDay(start))),delta=daysBetween(anchor,date),week=Math.max(0,Math.floor(delta/7)),cycle=Math.floor(week/12)+1,number=week%12+1,phase=PHASES.find(p=>number>=p.from&&number<=p.to);
  return {start,anchor,cycle,week:number,phase,cycleStart:localDate(addDays(anchor,(cycle-1)*84)),before:date<start};
 }
+// Checkpoints use fixed four-calendar-week blocks within the existing 12-week roadmap.
+// All results are derived from actual saved work, never forecast sessions.
+function reviewPeriod(s,date=localDate(),now=new Date()){
+ const info=cycleInfo(s,date,now),index=Math.max(0,Math.floor(daysBetween(info.anchor,date)/28));
+ const start=localDate(addDays(info.anchor,index*28)),next=localDate(addDays(start,28));
+ return {number:index+1,start:start<info.start?info.start:start,end:localDate(addDays(next,-1)),next,index,anchor:info.anchor,planStart:info.start};
+}
+function recoveryReview(s,now=new Date()){
+ const ordered=s.sessions.filter(x=>x.ended&&x.mode!=='rest'&&(x.externalHard||x.mode==='external'||x.tasks.some(t=>completedWork(t).length)))
+  .filter(x=>{let time=+new Date(x.finishedAt||x.date);return time<=+now&&time>=+now-14*DAY;})
+  .sort((a,b)=>new Date(a.finishedAt||a.date)-new Date(b.finishedAt||b.date));
+ const byDay=new Map();
+ for(const x of ordered){const d=localDate(new Date(x.finishedAt||x.date)),v=x.recovery==='poor'?'poor':x.recovery==='normal'?'normal':'unknown';let prior=byDay.get(d);byDay.set(d,prior==='poor'||v==='poor'?'poor':prior==='unknown'||v==='unknown'?'unknown':v);}
+ const days=[...byDay.values()],lastPoor=days.lastIndexOf('poor'),poor=days.filter(v=>v==='poor').length,normalAfter=lastPoor<0?0:days.slice(lastPoor+1).filter(v=>v==='normal').length;
+ const latest=ordered.at(-1),acute=latest?.recovery==='poor'&&+now-new Date(latest.finishedAt||latest.date)<2*DAY;
+ return {poor,normalAfter,unknown:days.filter(v=>v==='unknown').length,repeat:poor>=2&&normalAfter<2,acute:!!acute};
+}
+function reviewTraining(s,g,now=new Date()){
+ const period=reviewPeriod(s,localDate(now),now),evidence=onWallEvidence(s,g,now),today=localDate(now);
+ const before=(offset)=>localDate(addDays(period.anchor,(period.index+offset)*28));
+ const range=(offset)=>({from:[before(offset),period.planStart].sort().at(-1),to:before(offset+1)});
+ const currentRange={from:period.start,to:localDate(addDays(today,1))},lastRange=range(-1),priorRange=range(-2);
+ // Only first encounters on ordinary sessions, no archived attempts or known poor recovery.
+ // Current grade is intentional; historical reviews are reconstructed for that same grade, not converted.
+ const samples=evidence.samples.filter(r=>r.grade===g.working&&r.mode==='normal'&&r.recovery!=='poor'&&r.quality!=='poor'&&+new Date(r.finishedAt)<=+now);
+ const inRange=(r,a)=>localDate(new Date(r.date))>=a.from&&localDate(new Date(r.date))<a.to&&localDate(new Date(r.finishedAt))<a.to;
+ const sample=(a,style)=>{const rows=samples.filter(r=>inRange(r,a)&&(!style||r.style===style));return {n:rows.length,sends:rows.filter(r=>r.outcome==='complete').length,visits:new Set(rows.map(r=>localDate(new Date(r.date)))).size};};
+ const current=sample(currentRange),currentStyles=Object.keys(STYLES).map(style=>({style,...sample(currentRange,style)})).filter(x=>x.n),last=period.index?sample(lastRange):null,prior=period.index>=2?sample(priorRange):null;
+ const styles=Object.keys(STYLES).map(style=>{
+  const a=sample(lastRange,style),b=sample(priorRange,style);
+  const comparable=style!=='other'&&period.index>=2&&a.n>=4&&b.n>=4&&a.visits>=2&&b.visits>=2;
+  const delta=comparable?a.sends/a.n-b.sends/b.n:null;
+  return {style,last:a,prior:b,comparable,delta,signal:!comparable?'insufficient':delta>=.25?'higher':delta<=-.25?'lower':'similar'};
+ }).filter(r=>r.last.n||r.prior.n);
+ // Strength is a supporting dose observation, not a climbing grade or maximal-strength result.
+ const strength=new Map();
+ for(const x of s.sessions){
+  if(!x.ended||x.mode!=='normal'||x.recovery!=='normal'||!gymMatch(x,g)||+new Date(x.finishedAt||x.date)>+now)continue;
+  for(const t of x.tasks){
+   if(t.kind!=='strength'||t.status!=='done'||t.archive.length||!t.setup||t.summary?.quality!=='good'||t.summary?.outcome!=='pass'||!t.summary.complete||!Number.isFinite(t.summary.actual))continue;
+   const key=JSON.stringify([t.variant,t.context,t.setup,t.summary.n,t.unit]),r={date:x.date,finishedAt:x.finishedAt||x.date,actual:t.summary.actual,session:x.id,name:t.name};
+   let rows=strength.get(key)||[];rows.push(r);strength.set(key,rows);
+  }
+ }
+ const doseGains=[];
+ if(period.index>=2)for(const rows of strength.values()){
+  const a=rows.filter(r=>inRange(r,lastRange)),b=rows.filter(r=>inRange(r,priorRange));
+  if(new Set(a.map(r=>localDate(new Date(r.date)))).size>=2&&new Set(b.map(r=>localDate(new Date(r.date)))).size>=2&&Math.min(...a.map(r=>r.actual))>Math.max(...b.map(r=>r.actual)))doseGains.push(a[0].name);
+ }
+ const comparable=styles.filter(r=>r.comparable),higher=comparable.filter(r=>r.signal==='higher'),lower=comparable.filter(r=>r.signal==='lower'),recovery=recoveryReview(s,now);
+ let action='collect',title='Collect comparable climbing results',reason='Record unfamiliar problems at the same working grade and wall styles across visits. No progression decision from missing data.',focusStyle='';
+ if(!g.working||!g.comfort){title='Confirm your gym grades';reason='Set your comfortable and working grade before evaluating changes.';}
+ else if(!period.index){title='Establish your climbing baseline';reason='Use the first four-week block to record actual climbing, including unfamiliar problems and recovery.';}
+ else if(comparable.length){
+  if(lower.length){let weakest=lower.filter(r=>r.style!=='other').sort((a,b)=>a.delta-b.delta)[0];action='terrain';focusStyle=weakest?.style||'';title=focusStyle?'Review '+STYLES[focusStyle].toLowerCase()+' climbing':'Review movement and problem selection';reason='First-attempt completion was lower in at least one comparable style. Practise that style where suitable, then reassess on unfamiliar problems; the different problem sets may explain the change.';}
+  else if(higher.length>=2){action='progress';title='Review climbing difficulty';reason='Observed first-attempt completion was higher in at least two comparable styles. Review difficulty only if current results and recovery also support it; no automatic grade change.';}
+  else if(higher.length===1){action='varied';title='Keep varied climbing practice';reason='One style showed higher observed completion. Keep other styles in rotation and gather more comparable results.';}
+  else{action='transfer';title='Review on-wall movement and transfer';reason='No clear increase in comparable first-attempt samples. Practise movement on the wall and reassess before increasing supplementary exercise.';}
+  if(doseGains.length&&action==='transfer'){reason+=' Logged strength doses increased on matching setups, but climbing results did not show a clear increase.';}
+ }
+ if(recovery.repeat||recovery.acute){action='recovery';title='Prioritise recovery';reason=recovery.repeat?'Unusual fatigue or soreness was logged on multiple recent days, without two later normally recovered days. Use shorter, easier training and check recovery again.':'Unusual fatigue or soreness was logged recently. Confirm recovery before demanding training.';focusStyle='';}
+ const coverage=Object.fromEntries(Object.keys(CAP).map(k=>[k,0]));
+ const sessions=s.sessions.filter(x=>x.ended&&gymMatch(x,g)&&inRange({date:x.date,finishedAt:x.finishedAt||x.date},currentRange)&&+new Date(x.finishedAt||x.date)<=+now);
+ for(const x of sessions){let hit=new Set();for(const t of x.tasks)if(completedWork(t).length)for(const k of t.caps||[])if(Object.hasOwn(coverage,k))hit.add(k);for(const k of hit)coverage[k]++;}
+ return {period,current,currentStyles,last,prior,lastRange,priorRange,styles,action,title,reason,focusStyle,recovery,doseGains:[...new Set(doseGains)],coverage,focus:evidence.focus};
+}
 function actualFor(s,date){return s.sessions.filter(x=>localDate(new Date(x.date))===date);}
 function actualHard(x){return !!(x.externalHard||x.tasks.some(t=>t.hard&&(completedWork(t).length||t.exposureUncertain)));}
 function actualLabel(xs){if(xs.some(x=>!x.ended))return 'In progress';if(xs.some(x=>x.mode==='external'||x.tasks.some(t=>completedWork(t).length)))return 'Logged';if(xs.some(x=>x.mode==='rest'))return 'Rest logged';return 'Ended · no work logged';}
 function nominalFor(s,phase,index,count,week){
  if(phase.from===7)return 'recovery';
+ if([4,8,12].includes(week)&&index===0)return 'assess';
  const p=s.profile.priority,seq=phase.sequence.slice();if(phase.from===1&&week===1&&count>=3)seq[2]='assess';if(phase.from===11&&week===11)seq[0]='assess';
  if(count===1)return week===1||week===11?'assess':week%2===0&&p!=='endurance'?'limit':week%3===0?'aero':'mixed';
  if(count===2&&phase.from===1)return [week===1?'assess':week===2?'limit':'mixed','aero'][index%2];
@@ -202,15 +269,23 @@ function calendarRows(s,{from=localDate(weekStart()),to,now=new Date()}={}){
  let start=addDays(weekStart(+first<+now?first:now),-7),lastHard='',hardThisWeek=0,slotIndex=0;
  let latest=s.sessions.filter(x=>x.ended&&x.mode!=='rest'&&+new Date(x.date)<=+now).sort((a,b)=>a.date.localeCompare(b.date)).at(-1);
  let poor=latest?.recovery==='poor'&&+now-+new Date(latest.finishedAt||latest.date)<7*DAY;
+ const recovery=recoveryReview(s,now),reviewCache=new Map();
  const reducing=new Set(trend(s,now).filter(t=>t.status==='Review recovery or dose'&&+new Date(t.last.date)<=+now&&+now-+new Date(t.last.date)<14*DAY).map(t=>t.last.variant==='assessment'?'assess':t.last.variant));
  const eligible=(date)=>date>=sch.start&&(sch.overrides[date]?sch.overrides[date].rest!==true:s.days.includes(parseDay(date).getDay()));
  for(let d=start;+d<=+last;d=addDays(d,1)){
   let date=localDate(d),info=cycleInfo(s,date,now),xs=actual.get(date)||[],o=sch.overrides[date],planned=eligible(date),count=0;
   if(d.getDay()===1||localDate(d)===localDate(start)){hardThisWeek=0;slotIndex=0;}
   const week=weekStart(d);for(let j=0;j<7;j++)if(eligible(localDate(addDays(week,j))))count++;
-  const nominal=planned?(o?.intent||nominalFor(s,info.phase,slotIndex++,Math.max(1,count),info.week)):null;
-  const g=gymOf(s,o?.gymId),minutes=planned?(o?.minutes|| (info.phase.from===7?Math.max(20,Math.round(s.minutes*.7/5)*5):s.minutes)):0;
+  const nominal=planned?(o?.intent||nominalFor(s,info.phase,slotIndex,Math.max(1,count),info.week)):null;if(planned)slotIndex++;
+  const g=gymOf(s,o?.gymId);let minutes=planned?(o?.minutes|| (info.phase.from===7?Math.max(20,Math.round(s.minutes*.7/5)*5):s.minutes)):0;
   let intent=nominal,reasons=[];
+  if(planned&&date>=today&&g.equipment.includes('wall')){
+   if(!reviewCache.has(g.id))reviewCache.set(g.id,reviewTraining(s,g,now));
+   const review=reviewCache.get(g.id);
+   if(nominal==='assess'&&[4,8,12].includes(info.week))reasons.push('Four-week checkpoint: compare actual unfamiliar problems at matching grade and wall styles.');
+   if(!o&&daysBetween(today,date)<=27&&review.action==='terrain'&&['mixed','limit'].includes(intent)&&review.focusStyle)reasons.push('Cycle review suggests deliberate practice on '+STYLES[review.focusStyle].toLowerCase()+' where suitable.');
+  }
+  if(planned&&date>=today&&recovery.repeat&&daysBetween(today,date)<=2){minutes=Math.max(20,Math.min(minutes,Math.round(s.minutes*.7/5)*5));if(g.equipment.includes('wall'))intent='recovery';reasons.push('Repeated poor recovery: use a shorter, easier visit and reassess.');}
   if(planned&&!g.equipment.includes('wall')){if(intent!=='home')reasons.push('No climbing wall at this location.');intent='home';}
   else if(planned&&(!g.comfort||!g.working)){if(intent!=='recovery'){intent='calibrate';reasons.push('Confirm your comfortable and working grades first.');}}
   else if(planned&&HARD_INTENTS.has(intent)&&['unknown','new'].includes(s.profile.experience)){intent='mixed';reasons.push('Start with manageable climbing while experience is assessed.');}
@@ -221,7 +296,7 @@ function calendarRows(s,{from=localDate(weekStart()),to,now=new Date()}={}){
   if(xs.some(actualHard)){lastHard=date;hardThisWeek++;}
   else if(date>=today&&!xs.length&&planned&&HARD_INTENTS.has(intent)){lastHard=date;hardThisWeek++;}
   let status=xs.length?actualLabel(xs):date<sch.start?'Before plan':date<today?(planned?'Not logged':'Rest'):(planned?'Planned':'Rest');
-  if(date>=from)out.push({date,planned,nominal,intent,minutes,gymId:g.id,gymName:g.name,status,override:!!o,reasons,actual:xs.map(x=>({id:x.id,intent:x.intent,mode:x.mode,ended:x.ended})),cycle:info.cycle,week:info.week,phase:info.phase.name,light:info.phase.from===7||date>=today&&poor&&daysBetween(today,date)<=2});
+  if(date>=from)out.push({date,planned,nominal,intent,minutes,gymId:g.id,gymName:g.name,status,override:!!o,reasons,actual:xs.map(x=>({id:x.id,intent:x.intent,mode:x.mode,ended:x.ended})),cycle:info.cycle,week:info.week,phase:info.phase.name,light:info.phase.from===7||date>=today&&(poor||recovery.repeat)&&daysBetween(today,date)<=2});
  }
  return out;
 }
@@ -243,7 +318,9 @@ function forecastSession(s,row,now=new Date()){if(!row?.planned||row.date<localD
 function intentFor(s,g,now,pref){if(pref&&Object.hasOwn(INTENTS,pref))return pref;let n=s.days.length,w=inWeek(s.sessions,now).filter(x=>x.mode!=='rest'&&x.tasks.some(t=>completedWork(t).length)).length;let cv=exposure(s,now,14),special=cv.power.sessions<=cv.dynamic.sessions?'power':'dynamic';let sequence=n<=2?['mixed','aero']:n===3?['mixed','aero',special]:['limit','aero',special,'mixed'];if(s.profile.priority==='endurance'&&n>2)sequence=['aero','mixed','power','limit'];if(s.profile.priority==='dynamic'&&n>2)sequence=['dynamic','aero','mixed','limit'];return sequence[w%sequence.length];}
 function createPlan(s,{gymId,minutes,readiness='normal',intent='',now=new Date(),asOf=now}={}){
  let g=gymOf(s,gymId),m=Math.round(finite(minutes,20,180,s.minutes)),requested=intentFor(s,g,now,intent),chosen=requested,reasons=[],hasWall=g.equipment.includes('wall'),recent=hardRecent(s,now),light=readiness==='tired'||readiness==='unknown',unfamiliar=!g.comfort||!g.working;
- const latest=s.sessions.filter(x=>x.ended&&x.mode!=='rest'&&(x.externalHard||x.tasks.some(t=>completedWork(t).length))).sort((a,b)=>a.date.localeCompare(b.date)).at(-1);if(latest&&+asOf-+new Date(latest.date)>14*DAY){light=true;reasons.push('More than two weeks since recorded training: return with a shorter, easier session.');}
+ const review=reviewTraining(s,g,asOf),recovery=review.recovery,nearTerm=+now-+asOf<=2*DAY;
+ if(nearTerm&&(recovery.repeat||recovery.acute)){light=true;reasons.push(review.reason);if(recovery.repeat)m=Math.max(20,Math.min(m,Math.round(s.minutes*.7/5)*5));}
+ const latest=s.sessions.filter(x=>x.ended&&+new Date(x.date)<=+asOf&&x.mode!=='rest'&&(x.externalHard||x.tasks.some(t=>completedWork(t).length))).sort((a,b)=>a.date.localeCompare(b.date)).at(-1);if(latest&&+asOf-+new Date(latest.date)>14*DAY){light=true;reasons.push('More than two weeks since recorded training: return with a shorter, easier session.');}
  if(readiness==='pain')return {gym:clone(g),intent:'recovery',requested,minutes:m,mode:'rest',tasks:[],reasons:['Do not load a painful area. Rest and seek assessment for significant or persistent pain.'],estimated:0};
  if(!hasWall){chosen='home';reasons.push('Climbing wall unavailable; using available general strength exercises.');}
  else if(unfamiliar){chosen='calibrate';reasons.push('No working and comfortable grades confirmed at this gym; begin with familiarisation.');}
@@ -255,15 +332,19 @@ function createPlan(s,{gymId,minutes,readiness='normal',intent='',now=new Date()
  const can=t=>!!t&&planTime([...tasks,t])<=m*60;
  const append=t=>{if(!t)return false;if(can(t)){tasks.push(t);return true;}deferred.push(t.name);return false;};
  // Reserve time for the primary climbing block before optionally adding a preceding drill.
+ const reviewTransfer=review.action==='transfer'&&!light;
  const skillKinds=['calibration','technique','footwork','beta','tension','volume','transfer','coordination','efficiency'];
  const evidence=hasWall?onWallEvidence(s,g,asOf):null,focus=evidence?.focus,focusSpec=focus?FOCUS_DRILLS[focus.limiter]:null;
+ if(!light&&hasWall&&review.period.index&&['terrain','transfer','varied','progress'].includes(review.action)&&!['calibrate','recovery'].includes(chosen))reasons.push('Four-week review: '+review.reason);
  if(evidence?.review.ready&&!light&&!['calibrate','recovery'].includes(chosen))reasons.push('Recent unfamiliar working-grade results support reviewing the next suitable grade. Compare on a recovered day; do not automatically increase difficulty.');
  if(focusSpec&&!light&&!['calibrate','recovery'].includes(chosen))reasons.push('Recent climbing observations: '+LIMITERS[focus.limiter]+' on '+focus.count+' distinct unfinished problems across '+focus.sessions+' sessions. Practise this movement cue and check whether it transfers; this is a reported limitation, not a diagnosis.');
  let skillBudget=light?4:['unknown','new'].includes(s.profile.experience)?5:s.profile.experience==='experienced'?10:8,skillUsed=0;
  let priorSkill=s.sessions.filter(x=>x.ended&&x.policy==='climbing-first'&&gymMatch(x,g)&&x.mode==='normal'&&+new Date(x.date)<=+asOf&&x.tasks.some(t=>skillKinds.includes(t.variant))).sort((a,b)=>a.date.localeCompare(b.date)).map(x=>{let ts=x.tasks.filter(t=>skillKinds.includes(t.variant));return {n:ts.reduce((v,t)=>v+t.logs.filter(l=>l.kind==='work'&&l.recorded).length,0),ok:x.recovery==='normal'&&ts.every(t=>t.status==='done'&&t.summary?.quality==='good'&&!t.archive.length&&t.logs.filter(l=>l.kind==='work'&&l.recorded).length===t.n)};});
  let sa=priorSkill.at(-1),sb=priorSkill.at(-2);
  if(!light&&sa){if(!sa.ok&&sa.n>0)skillBudget=Math.max(3,Math.min(skillBudget,sa.n));else if(sa.ok&&sb?.ok&&sa.n===sb.n)skillBudget=Math.min(12,Math.max(skillBudget,sa.n+1));}
- const drill=(kind,n)=>{let t=climb(s,g,kind,n);if(t&&kind==='transfer'&&focusSpec&&!light){t.name='Apply the focus on a different problem';for(const z of t.steps)if(z.kind==='work')z.text+=' '+focusSpec.cue;}return t;};
+ const drill=(kind,n)=>{let t=climb(s,g,kind,n);
+ if(t&&!light&&review.action==='terrain'&&review.focusStyle&&['volume','limit'].includes(kind)&&['slab','vertical','overhang','roof'].includes(review.focusStyle)){const terrain=review.focusStyle;if((terrain!=='slab'||g.equipment.includes('slab'))&&(!['overhang','roof'].includes(terrain)||g.equipment.includes('overhang'))){const work=t.steps.filter(z=>z.kind==='work');work.forEach((z,i)=>{z.text+=i<(work.length>=4?2:1)?' For this attempt, choose a '+STYLES[terrain].toLowerCase()+' problem if suitable holds and safe landings are available.':' For this attempt, choose a different wall style if available, keeping the same effort target.';});}}
+ if(t&&kind==='transfer'&&focusSpec&&!light){t.name='Apply the focus on a different problem';for(const z of t.steps)if(z.kind==='work')z.text+=' '+focusSpec.cue;}else if(t&&kind==='transfer'&&reviewTransfer){for(const z of t.steps)if(z.kind==='work')z.text+=' Select one movement you practised today and deliberately use it on this problem; notice whether control or sequence improves.';}return t;};
  function fitMain(kind,n){for(let k=n;k>=1;k--){let t=drill(kind,k);if(can(t))return t;}return null;}
  function addFit(kind,n,min=1){if(skillKinds.includes(kind))n=Math.min(n,skillBudget-skillUsed);for(let k=n;k>=min;k--){let t=drill(kind,k);if(can(t)){tasks.push(t);if(skillKinds.includes(kind))skillUsed+=k;return true;}}return false;}
  function beforeMain(pre,main){let n=Math.min(skillBudget-skillUsed-(main&&skillKinds.includes(main.variant)?main.n:0),m>=75?3:2);if(n<1)return false;let x=drill(pre,n);if(main&&planTime([...tasks,x,main])<=m*60){tasks.push(x);skillUsed+=n;return true;}return false;}
@@ -277,7 +358,7 @@ function createPlan(s,{gymId,minutes,readiness='normal',intent='',now=new Date()
    if(m>=50)addFit('footwork',2,2);
   }else if(chosen==='mixed'){
    let main=fitMain('volume',Math.min(skillBudget,m>=60?4:2));if(main){beforeMain(focusSpec?.kind||'beta',main);if(can(main)){tasks.push(main);skillUsed+=main.n;}}
-   addFit(focusSpec?'transfer':'footwork',m>=60?3:2,1);
+   addFit(focusSpec||reviewTransfer?'transfer':'footwork',m>=60?3:2,1);
    if(m>=65)addFit('tension',3,2);
    if(m>=90)addFit('transfer',3,2);
   }else if(chosen==='assess'){
@@ -298,7 +379,7 @@ function createPlan(s,{gymId,minutes,readiness='normal',intent='',now=new Date()
     let main=fitMain('limit',Math.max(1,budget-projectN));
     if(main){beforeMain(focusSpec?.kind||'beta',main);append(main);}
     if(projectN&&main&&main.n+projectN<=budget)addFit('project',projectN);
-    if(m>=50)addFit(focusSpec?'transfer':'footwork',m>=80?4:2,2);
+    if(m>=50)addFit(focusSpec||reviewTransfer?'transfer':'footwork',m>=80?4:2,2);
     if(m>=75)addFit('tension',3,2);
     if(m>=100)addFit('transfer',3,2);
     let e=gradeEvidence(s,g);if(e.suggestion)reasons.push(e.suggestion);
@@ -317,7 +398,7 @@ function createPlan(s,{gymId,minutes,readiness='normal',intent='',now=new Date()
  // Rotate lower-body and upper/core coverage over sessions, without adding hard upper-body
  // pulling immediately following demanding finger work. No time quota is imposed.
  let hard=tasks.some(t=>t.hard),a=allocation(tasks),strengthCap=hasWall?Math.min(Math.floor(m*60*.25),Math.floor(a.climbing*.50)):m*60;
- let supplementUsed=0,maxStrength=!hasWall?6:light?0:m<45?1:a.climbing>=3600?3:2;
+ let supplementUsed=0,maxStrength=!hasWall?(light?3:6):light?0:m<45?1:a.climbing>=3600?3:2;
  if(chosen==='calibrate'&&!light)maxStrength=Math.min(1,maxStrength);
  const lower=['knee','hip','calf'],upper=['pull','row','push','core','shoulder'];
  const sortCoverage=keys=>keys.slice().sort((x,y)=>cov[x].sessions-cov[y].sessions||keys.indexOf(x)-keys.indexOf(y));
@@ -339,7 +420,7 @@ function createPlan(s,{gymId,minutes,readiness='normal',intent='',now=new Date()
  if(missing.length)reasons.push('No confirmed equipment for: '+[...new Set(missing)].join(', ')+'.');
  if(deferred.length)reasons.push('Deferred to protect time or recovery: '+[...new Set(deferred)].join(', ')+'.');
  if(planTime(tasks)>m*60&&tasks.length===1)reasons.push('Estimated warm-up exceeds session time; shorten or rest rather than rushing.');
- return {policy:'climbing-first',gym:clone(g),intent:chosen,requested,minutes:m,mode:light||chosen==='recovery'?'easy':'normal',tasks,reasons,estimated:Math.ceil(planTime(tasks)/60)};
+ return {policy:'climbing-first',review:{asOf:localDate(asOf),period:review.period.number,action:review.action,title:review.title,reason:review.reason,grade:g.working},gym:clone(g),intent:chosen,requested,minutes:m,mode:light||chosen==='recovery'?'easy':'normal',tasks,reasons,estimated:Math.ceil(planTime(tasks)/60)};
 }
 function sessionFrom(plan,now=new Date()){return {...clone(plan),id:id(),date:now.toISOString(),ended:plan.mode==='rest',finishedAt:plan.mode==='rest'?now.toISOString():null,recovery:'unknown',selected:0,transition:null,notes:'',readiness:plan.mode};}
 function summarize(t,quality='unknown',effort=null,setup=''){
@@ -355,6 +436,6 @@ function summarize(t,quality='unknown',effort=null,setup=''){
 function restartTask(t,now=new Date()){if(t.clock&&(t.clock.started||t.clock.acc>0)&&t.hard)t.exposureUncertain=true;if(t.logs.length||t.at||t.summary||t.status!=='pending')t.archive.push({date:now.toISOString(),logs:clone(t.logs),summary:clone(t.summary),status:t.status,at:t.at});t.at=0;t.logs=[];t.status='pending';t.summary=null;t.clock=null;t.doneAt=null;}
 function tracked(s){let data=[];for(const x of s.sessions)for(const t of x.tasks){if(!t.summary||!t.summary.logged)continue;data.push({date:x.date,gym:x.gym?.name||'',variant:t.variant,context:t.context,name:t.name,setup:t.setup,metric:t.unit,summary:t.summary,comparable:t.status==='done'&&x.ended&&x.mode==='normal'&&x.recovery!=='poor'&&!t.archive.length&&!!t.setup});}return data.sort((a,b)=>a.date.localeCompare(b.date));}
 function trend(s,now=new Date()){let groups={};for(const r of tracked(s)){let key=[r.variant,r.context,r.setup].join('|');(groups[key]??=[]).push(r);}return Object.values(groups).map(a=>{let z=a.at(-1),b=a.filter(x=>x.comparable);let last=b.at(-1),prev=b.at(-2),older=b.at(-3),status='Insufficient comparable data';if(last&&prev){let cmp=last.summary.n===prev.summary.n&&last.summary.target===prev.summary.target;if(cmp&&last.summary.outcome==='reduce'&&prev.summary.outcome==='reduce')status='Review recovery or dose';else if(last.summary.outcome==='pass'&&prev.summary.outcome==='pass'&&cmp)status='Repeated targets met';else status='Continue observing';if(older&&+new Date(last.date)-+new Date(older.date)>=28*DAY&&last.summary.actual===prev.summary.actual&&prev.summary.actual===older.summary.actual&&last.summary.n===older.summary.n&&last.summary.n===prev.summary.n&&last.summary.target===older.summary.target&&cmp)status='Review training emphasis';}return {last:z,status,records:a};});}
-return {VERSION,KEY,CAP,EQUIP,INTENTS,DAY_NAMES,PHASES,STYLES,LIMITERS,lib,blank,normalize,validState,normalGym,gymOf,active,localDate,parseDay,addDays,daysBetween,weekStart,inWeek,cycleInfo,calendarRows,dayPlan,setDay,moveDay,forecastSession,hardRecent,exposure,estimateTask,transition,planTime,allocation,gradeEvidence,onWallEvidence,hardAttemptBudget,createPlan,sessionFrom,summarize,restartTask,tracked,trend,completedWork,id};
+return {VERSION,KEY,CAP,EQUIP,INTENTS,DAY_NAMES,PHASES,STYLES,LIMITERS,lib,blank,normalize,validState,normalGym,gymOf,active,localDate,parseDay,addDays,daysBetween,weekStart,inWeek,cycleInfo,reviewPeriod,reviewTraining,recoveryReview,calendarRows,dayPlan,setDay,moveDay,forecastSession,hardRecent,exposure,estimateTask,transition,planTime,allocation,gradeEvidence,onWallEvidence,hardAttemptBudget,createPlan,sessionFrom,summarize,restartTask,tracked,trend,completedWork,id};
 });
 
