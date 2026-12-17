@@ -7,7 +7,7 @@ const VERSION=3, KEY='climb-training-v3', DAY=86400000;
 const DAY_NAMES=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
 const CAP={climb:'Climbing skill',finger:'Finger loading',pull:'Vertical pulling',row:'Horizontal pulling',push:'Pushing',knee:'Knee-dominant legs',hip:'Hip extension',calf:'Lower legs',core:'Core',shoulder:'Shoulder control',dynamic:'Dynamic movement',aero:'Aerobic climbing',power:'Power endurance',mobility:'Mobility'};
 const EQUIP={wall:'Bouldering walls',slab:'Slab',overhang:'Overhang',rope:'Roped climbing',board:'Training board',hangboard:'Hangboard with stable foot support',bar:'Pull-up bar with safe access',box:'Stable box / step',bands:'Resistance bands',dumbbells:'Dumbbells',bench:'Bench',rings:'Rings',cable:'Cable machine',floor:'Clear floor / exercise mat'};
-const INTENTS={limit:'Strength & technique',aero:'Aerobic endurance & full-body strength',dynamic:'Dynamic movement & strength',power:'Power endurance & strength',mixed:'Climbing & full-body strength',recovery:'Easy technique & recovery',home:'General strength',calibrate:'Familiarisation & technique'};
+const INTENTS={limit:'Hard bouldering & projecting',aero:'Climbing endurance',dynamic:'Dynamic climbing technique',power:'Climbing power endurance',mixed:'Varied bouldering & technique',recovery:'Easy technique & recovery',home:'General strength',calibrate:'Familiarisation & technique'};
 const id=()=>Math.random().toString(36).slice(2)+Date.now().toString(36);
 const finite=(v,lo,hi,fallback)=>Number.isFinite(+v)&&v!==''&&v!==null?Math.min(hi,Math.max(lo,+v)):fallback;
 const safe=(x,max=120)=>String(x??'').trim().slice(0,max);
