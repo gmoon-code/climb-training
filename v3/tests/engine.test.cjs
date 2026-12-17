@@ -171,3 +171,57 @@ assert.equal(C.reviewTraining(tired,tg,checkNow).action,'progress');
 let far=C.createPlan(tired,{intent:'mixed',now:new Date('2027-01-01T12:00:00'),asOf:checkNow});assert(!far.tasks.some(t=>t.kind==='climb'&&t.variant==='assessment'),'future preview does not invent a review or logs');
 let checkpoint=C.calendarRows(gaining,{from:'2026-11-30',to:'2026-12-27',now:checkNow});assert(checkpoint.some(r=>r.week===12&&r.planned&&r.nominal==='assess'));
 console.log('Four-week review simulations passed: fixed checkpoints, same-style gains/decline/plateau, supporting dose observations, insufficient evidence, gym isolation, terrain guidance, repeat recovery, pain priority, and preview immutability.');
+
+// Repeatable assessment setup isolation, exact course, actual measured results, and safety.
+let measure=setup(),mg=measure.gyms[0];measure.schedule={start:'2026-10-05',overrides:{}};mg.equipment.push('overhang','slab');
+const profile=(kind,extra={})=>C.makeAssessment(mg,{kind,name:'Test '+kind,setup:'Fixed version 1, matching setup',grade:'Red',style:'vertical',problems:kind==='fixed'?['wall A #1','wall A #2','wall A #3']:kind==='technique'?['wall A #1']:[],...extra});
+const fx=profile('fixed'),tech=profile('technique',{grade:'Pink'}),enduro=profile('endurance'),dyn=profile('dynamic'),fing=profile('finger'),force=profile('force');
+assert(fx&&tech&&enduro&&dyn&&fing&&force);
+assert.equal(profile('fixed',{problems:['same','SAME','other']}),null);
+assert.equal(profile('fixed',{setup:''}),null);
+measure.assessmentProfiles=[fx,tech,enduro,dyn,fing,force];
+assert.deepEqual(C.normalize(JSON.parse(JSON.stringify(measure))).assessmentProfiles,measure.assessmentProfiles);
+let olderState=JSON.parse(JSON.stringify(measure));delete olderState.assessmentProfiles;assert.deepEqual(C.normalize(olderState).assessmentProfiles,[]);
+assert(C.createAssessment(measure,fx.id,{readiness:'pain',now}).error);
+assert(C.createAssessment(measure,fx.id,{readiness:'normal',minutes:20,now}).error);
+assert(C.createAssessment(measure,fing.id,{readiness:'normal',now}).error);
+measure.profile.fingerEligible=true;
+assert(!C.createAssessment(measure,fing.id,{readiness:'normal',now}).error);
+for(const a of [fx,tech,enduro,dyn,fing]){
+ const r=C.createAssessment(measure,a.id,{readiness:'normal',minutes:120,now});assert(r.plan,r.error);
+ assert.equal(r.plan.tasks.length,2);assert(r.plan.estimated<=120);assert.equal(r.plan.tasks[0].variant,'warm');
+ assert.equal(r.plan.tasks[1].steps.filter(z=>z.kind==='work').length,C.ASSESSMENTS[a.kind].n);
+}
+const beforeAssessment=JSON.stringify(measure);C.createAssessment(measure,fx.id,{readiness:'normal',now});assert.equal(JSON.stringify(measure),beforeAssessment);
+const fixtureVisit=(a,date,vals,opts={})=>{
+ let when=new Date(date+'T12:00:00'),donor=JSON.parse(JSON.stringify(measure));donor.sessions=[];
+ let r=C.createAssessment(donor,a.id,{readiness:'normal',minutes:120,now:when});assert(r.plan,r.error);let x=C.sessionFrom(r.plan,when),t=x.tasks[1],w=x.tasks[0];
+ Object.assign(x,{ended:true,finishedAt:x.date,recovery:opts.recovery||'normal',protocolConfirmed:opts.confirmed!==false,protocolDeviated:!!opts.deviated});
+ w.logs=w.steps.map((z,j)=>({step:j,kind:'work',recorded:true,actual:z.target}));w.at=w.steps.length;w.status='done';
+ t.logs=t.steps.flatMap((z,j)=>{if(z.kind!=='work')return [];let v=vals[Math.floor(j/2)];if(a.kind==='technique')return [{step:j,kind:'work',recorded:true,actual:v<0?0:1,outcome:v<0?'miss':'complete',corrections:v<0?null:v}];if(['fixed','dynamic'].includes(a.kind))return [{step:j,kind:'work',recorded:true,actual:v,outcome:v?'complete':'miss'}];return [{step:j,kind:'work',recorded:true,actual:v,effort:opts.effort??3,outcome:'complete'}];});
+ t.at=t.steps.length;t.status='done';t.summary=C.summarize(t,'good',null,t.setup);measure.sessions.push(x);return x;
+};
+let firstFixed=fixtureVisit(fx,'2026-11-22',[1,0,0]),secondFixed=fixtureVisit(fx,'2026-12-01',[1,1,0]);
+let fixedComparison=C.assessmentComparisons(measure,mg,now).find(z=>z.protocol.id===fx.id);assert.equal(fixedComparison.comparison.delta,1);
+let sameDay=fixtureVisit(fx,'2026-12-01',[1,1,1],{deviated:true});assert(!C.assessmentResult(sameDay).comparable);
+let poorVisit=fixtureVisit(fx,'2026-12-05',[1,1,1],{recovery:'poor'});assert(!C.assessmentResult(poorVisit).comparable);
+let unknownVisit=fixtureVisit(fx,'2026-12-09',[1,1,1],{recovery:'unknown'});assert(!C.assessmentResult(unknownVisit).comparable);
+assert.equal(C.assessmentComparisons(measure,mg,now).find(z=>z.protocol.id===fx.id).comparison.delta,1);
+assert.equal(C.onWallEvidence(measure,mg,now).grades.length,0,'fixed problems must not be counted as unfamiliar climbing');
+assert(C.hardRecent(measure,new Date('2026-12-10T12:00:00')));
+assert(C.createAssessment(measure,fx.id,{readiness:'normal',now:new Date('2026-12-10T12:00:00')}).error);
+const techA=fixtureVisit(tech,'2026-11-08',[4,2]),techB=fixtureVisit(tech,'2026-11-15',[1,2]),techFail=fixtureVisit(tech,'2026-11-20',[1,-1]);
+assert.equal(C.assessmentResult(techA).value,6);assert.equal(C.assessmentResult(techB).value,3);assert.equal(C.assessmentResult(techFail).value,null);
+assert.equal(C.assessmentComparisons(measure,mg,now).find(z=>z.protocol.id===tech.id).comparison.delta,-3);
+let endurance=fixtureVisit(enduro,'2026-11-24',[140]);assert.equal(C.assessmentResult(endurance).value,140);
+let high=fixtureVisit(fing,'2026-11-26',[7,7,7],{effort:9});assert(!C.assessmentResult(high).comparable);
+let dynA=fixtureVisit(dyn,'2026-12-03',[1,0,1,1,0]);assert.equal(C.assessmentResult(dynA).value,3);
+C.restartTask(secondFixed.tasks[1],now);assert(!C.assessmentResult(secondFixed).comparable,'restart preserves earlier history but voids comparison');
+assert.equal(C.recordForce(measure,force.id,{value:250,date:'2026-12-08T12:00:00',now,confirmed:false}),null);
+let forceResult=C.recordForce(measure,force.id,{value:250,date:'2026-12-08T12:00:00',now,confirmed:true});assert(forceResult.externalHard);assert(!C.assessmentResult(forceResult).comparable);forceResult.recovery='normal';assert(C.assessmentResult(forceResult).comparable);measure.sessions.push(forceResult);
+assert.equal(C.recordForce(measure,force.id,{value:250,date:'2027-01-08T12:00:00',now,confirmed:true}),null);
+let newSetup=profile('fixed',{setup:'Different reset'});measure.assessmentProfiles.push(newSetup);fixtureVisit(newSetup,'2026-12-11',[1,1,1]);assert.equal(C.assessmentComparisons(measure,mg,now).find(z=>z.protocol.id===newSetup.id).comparison,null);
+let otherAssessmentGym=C.normalGym({...mg,id:'rotating-gym'});assert.equal(C.assessmentComparisons(measure,otherAssessmentGym,now).length,0);
+let gradeChanged=C.normalGym({...mg,grades:['Pink','Orange','Red','Brown']});assert(C.assessmentEligibility(measure,fx,gradeChanged));
+assert(C.validState(C.normalize(JSON.parse(JSON.stringify(measure)))));
+console.log('Assessment tests passed: reusable setup validation, backup migration, fixed boulders separate from unfamiliar data, performance and movement results, submaximal loading, safety/recovery guards, no comparison for interrupted results or changed setups, force recording, and gym isolation.');
