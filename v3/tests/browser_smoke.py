@@ -20,6 +20,7 @@ with sync_playwright() as pw:
     p.get_by_label("Comfortable level").select_option("Pink")
     p.get_by_label("Working level").select_option("Red")
     p.get_by_label("Project level").select_option("Brown")
+    p.get_by_label("Long-term goal grade (optional)").select_option("Brown")
     p.get_by_label("Pull-up bar with safe access").check()
     p.get_by_label("Stable box / step").check()
     p.get_by_role("button",name="Save gym",exact=True).click()
@@ -72,6 +73,10 @@ with sync_playwright() as pw:
     assert p.get_by_text("Attempt 1 of 3",exact=False).count()==1
     p.get_by_label("Attempt result").select_option("partial")
     p.get_by_label("Grade (optional)").select_option("Red")
+    p.get_by_label("Problem identifier",exact=True).fill("new red wall test")
+    p.get_by_label("Familiarity").select_option("new")
+    p.get_by_label("Wall style").select_option("vertical")
+    p.get_by_label("What limited this attempt?").select_option("feet")
     p.get_by_role("button",name="Save attempt").click()
     p.get_by_role("heading",name="Rest",exact=True).wait_for()
     p.reload()
@@ -82,7 +87,8 @@ with sync_playwright() as pw:
     p.get_by_role("button",name="End session now").click()
     p.get_by_role("heading",name="Train today").wait_for()
     p.get_by_role("button",name="Progress",exact=True).click()
-    p.get_by_role("heading",name="Climbing performance").wait_for()
+    p.get_by_role("heading",name="Climbing development").wait_for()
+    p.get_by_text("All logged attempts by gym and grade",exact=True).click()
     p.get_by_text("0/1 completed",exact=True).wait_for()
     assert p.evaluate("document.documentElement.scrollWidth<=window.innerWidth")
     # Check SW installed and offline shell.
