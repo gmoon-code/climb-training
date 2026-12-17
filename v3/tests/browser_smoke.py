@@ -1,0 +1,71 @@
+from playwright.sync_api import sync_playwright
+import json, os, time
+with sync_playwright() as pw:
+    b=pw.chromium.launch(executable_path="/usr/bin/chromium",args=["--no-sandbox"])
+    ctx=b.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
+    p=ctx.new_page()
+    errors=[]
+    p.on("pageerror",lambda err: errors.append(str(err)))
+    p.on("dialog",lambda d:d.accept())
+    p.goto("http://localhost:8765/v3/")
+    p.get_by_role("heading",name="Train today").wait_for()
+    old={"version":2,"sessions":{"0-0":{"notes":"Original history preserved"}}}
+    p.evaluate("(v)=>{localStorage.removeItem('climb-training-v3');localStorage.setItem('climb-training-v2',JSON.stringify(v));}",old)
+    p.reload()
+    assert p.evaluate("JSON.parse(localStorage.getItem('climb-training-v3')).legacy.v2.sessions['0-0'].notes")=="Original history preserved"
+    p.get_by_role("button",name="Settings",exact=True).click()
+    p.get_by_label("Climbing experience").select_option("intermediate")
+    p.get_by_role("button",name="Save profile").click()
+    p.get_by_role("button",name="My gym",exact=True).click()
+    p.get_by_label("Comfortable level").select_option("Pink")
+    p.get_by_label("Working level").select_option("Red")
+    p.get_by_label("Project level").select_option("Brown")
+    p.get_by_label("Pull-up bar with safe access").check()
+    p.get_by_label("Stable box / step").check()
+    p.get_by_role("button",name="Save gym",exact=True).click()
+    p.get_by_role("button",name="Train",exact=True).click()
+    p.get_by_label("Available minutes").fill("45")
+    p.get_by_label("Session focus").select_option("limit")
+    p.get_by_role("button",name="Review today’s session").click()
+    assert p.get_by_text("45 min available",exact=False).count()==1
+    assert p.get_by_text("Red bouldering",exact=True).count()==1
+    p.get_by_role("button",name="Start session",exact=True).click()
+    p.get_by_role("heading",name="Warm-up",exact=True).wait_for()
+    # Verify forward navigation and warm-up gate. No early hard climbing.
+    p.get_by_role("button",name="Next exercise →").click()
+    p.get_by_text("Complete the warm-up first",exact=False).wait_for()
+    p.get_by_role("button",name="Go to warm-up").click()
+    p.get_by_role("heading",name="Warm-up",exact=True).wait_for()
+    # Simulate passage of the warm-up timer by storing completed elapsed time.
+    for _ in range(2):
+        p.evaluate("""()=>{let s=JSON.parse(localStorage.getItem('climb-training-v3'));let x=s.sessions.find(x=>x.id===s.active);x.tasks[0].clock.acc=x.tasks[0].clock.duration;x.tasks[0].clock.started=0;localStorage.setItem('climb-training-v3',JSON.stringify(s));}""")
+        p.reload()
+        p.get_by_role("button",name="Step finished",exact=True).click()
+    p.get_by_role("heading",name="Rest before Red bouldering").wait_for()
+    p.get_by_role("button",name="+30 sec",exact=True).click()
+    p.get_by_role("button",name="Rest finished").click()
+    p.get_by_role("heading",name="Red bouldering",exact=True).wait_for()
+    assert p.get_by_text("Attempt 1 of 3",exact=False).count()==1
+    p.get_by_label("Attempt result").select_option("partial")
+    p.get_by_label("Grade (optional)").select_option("Red")
+    p.get_by_role("button",name="Save attempt").click()
+    p.get_by_role("heading",name="Rest",exact=True).wait_for()
+    p.reload()
+    p.get_by_role("heading",name="Rest",exact=True).wait_for()
+    p.get_by_role("button",name="Restart this exercise",exact=True).click()
+    assert p.evaluate("JSON.parse(localStorage.getItem('climb-training-v3')).sessions[0].tasks[1].archive[0].logs[0].outcome")=="partial"
+    assert p.evaluate("JSON.parse(localStorage.getItem('climb-training-v2')).sessions['0-0'].notes")=="Original history preserved"
+    p.get_by_role("button",name="End session now").click()
+    p.get_by_role("heading",name="Train today").wait_for()
+    p.get_by_role("button",name="Progress",exact=True).click()
+    p.get_by_role("heading",name="Bouldering attempts by gym and grade").wait_for()
+    p.get_by_text("0/1 completed",exact=True).wait_for()
+    assert p.evaluate("document.documentElement.scrollWidth<=window.innerWidth")
+    # Check SW installed and offline shell.
+    p.wait_for_function("navigator.serviceWorker.controller && navigator.serviceWorker.controller.scriptURL.includes('/v3/sw.js')",timeout=10000)
+    ctx.set_offline(True)
+    p.reload()
+    p.get_by_role("heading",name="Train today").wait_for()
+    assert not errors, errors
+    print("Mobile browser: settings, gym calibration, 45-min plan, warm-up gate, rest/timer reload, attempt logging, restart archive, legacy preservation, progress, offline reload passed")
+    ctx.close();b.close()
