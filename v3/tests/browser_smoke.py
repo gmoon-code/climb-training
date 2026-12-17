@@ -23,7 +23,28 @@ with sync_playwright() as pw:
     p.get_by_label("Pull-up bar with safe access").check()
     p.get_by_label("Stable box / step").check()
     p.get_by_role("button",name="Save gym",exact=True).click()
-    p.get_by_role("button",name="Train",exact=True).click()
+    # Calendar views, per-day override, read-only preview, schedule persistence, handoff.
+    p.get_by_role("button",name="Plan",exact=True).click()
+    p.get_by_role("heading",name="Training plan",exact=True).wait_for()
+    p.get_by_role("button",name="Month",exact=True).click()
+    assert p.locator(".month-day").count()>=28
+    p.get_by_role("button",name="12 weeks",exact=True).click()
+    assert p.locator(".cycle-week").count()==12
+    p.get_by_role("heading",name="Reduced load",exact=True).wait_for()
+    p.get_by_role("button",name="Week",exact=True).click()
+    p.get_by_role("button",name="Today",exact=True).click()
+    p.get_by_role("button",name="Edit session",exact=True).or_(p.get_by_role("button",name="Add session",exact=True)).click()
+    p.locator("#planDetail").get_by_label("Session focus").select_option("limit")
+    p.locator("#planDetail").get_by_label("Available minutes").fill("45")
+    p.get_by_role("button",name="Save this date").click()
+    p.get_by_role("button",name="Preview exercises").click()
+    p.get_by_text("Red bouldering",exact=True).wait_for()
+    assert p.evaluate("JSON.parse(localStorage.getItem('climb-training-v3')).sessions.length")==0
+    p.reload()
+    p.get_by_role("button",name="Plan",exact=True).click()
+    p.get_by_text("45 min available",exact=False).wait_for()
+    p.get_by_role("button",name="Review with today’s readiness").click()
+    assert p.get_by_label("Available minutes").input_value()=="45"
     p.get_by_label("Available minutes").fill("45")
     p.get_by_label("Session focus").select_option("limit")
     p.get_by_role("button",name="Review today’s session").click()
@@ -56,7 +77,7 @@ with sync_playwright() as pw:
     p.reload()
     p.get_by_role("heading",name="Rest",exact=True).wait_for()
     p.get_by_role("button",name="Restart this exercise",exact=True).click()
-    assert p.evaluate("JSON.parse(localStorage.getItem('climb-training-v3')).sessions[0].tasks[1].archive[0].logs[0].outcome")=="partial"
+    assert p.evaluate("JSON.parse(localStorage.getItem('climb-training-v3')).sessions[0].tasks.find(t=>t.variant==='limit').archive[0].logs[0].outcome")=="partial"
     assert p.evaluate("JSON.parse(localStorage.getItem('climb-training-v2')).sessions['0-0'].notes")=="Original history preserved"
     p.get_by_role("button",name="End session now").click()
     p.get_by_role("heading",name="Train today").wait_for()
@@ -70,5 +91,5 @@ with sync_playwright() as pw:
     p.reload()
     p.get_by_role("heading",name="Train today").wait_for()
     assert not errors, errors
-    print("Mobile browser: settings, gym calibration, 45-min plan, warm-up gate, rest/timer reload, attempt logging, restart archive, legacy preservation, progress, offline reload passed")
+    print("Mobile browser: settings, gym calibration, calendar views, date override, forecast, plan handoff, 45-min plan, warm-up gate, rest/timer reload, attempt logging, restart archive, legacy preservation, progress, offline reload passed")
     ctx.close();b.close()
