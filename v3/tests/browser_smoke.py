@@ -27,6 +27,9 @@ with sync_playwright() as pw:
     # Calendar views, per-day override, read-only preview, schedule persistence, handoff.
     p.get_by_role("button",name="Plan",exact=True).click()
     p.get_by_role("heading",name="Training plan",exact=True).wait_for()
+    p.get_by_role("heading",name="Four-week review",exact=True).wait_for()
+    p.get_by_text("View review evidence",exact=True).click()
+    p.get_by_text("Current block · unfamiliar problems",exact=True).wait_for()
     p.get_by_role("button",name="Month",exact=True).click()
     assert p.locator(".month-day").count()>=28
     p.get_by_role("button",name="12 weeks",exact=True).click()
@@ -88,6 +91,7 @@ with sync_playwright() as pw:
     p.get_by_role("heading",name="Train today").wait_for()
     p.get_by_role("button",name="Progress",exact=True).click()
     p.get_by_role("heading",name="Climbing development").wait_for()
+    p.get_by_role("heading",name="Four-week review",exact=True).wait_for()
     p.get_by_text("All logged attempts by gym and grade",exact=True).click()
     p.get_by_text("0/1 completed",exact=True).wait_for()
     assert p.evaluate("document.documentElement.scrollWidth<=window.innerWidth")
