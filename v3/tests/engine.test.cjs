@@ -245,6 +245,30 @@ for(const group of Object.values(C.lib))for(const v of group.options){assert(v.t
 for(const a of [fx,tech,enduro,dyn,fing]){
  let donor=JSON.parse(JSON.stringify(measure));donor.sessions=[];
  let r=C.createAssessment(donor,a.id,{readiness:'normal',minutes:120,now});assert(r.plan,r.error);
- assert.deepEqual(r.plan.tasks[0].steps.map(z=>z.sec),[300,420,180],'repeatable protocol timing must remain unchanged');
+ assert.deepEqual(r.plan.tasks[0].steps.map(z=>z.sec),[120,30,30,60,30,30,80,90,80,90,80,90,45,90,45],'version 2 assessment has discrete attempts and recovery');
+ assert.equal(r.plan.protocol.version,2);
+ assert.equal(C.estimateTask(r.plan.tasks[0]),990);
 }
-console.log('Movement guidance tests passed: named individual timers, climbing recovery, equipment fallback, structured strength instructions and preserved fixed assessment block lengths.');
+console.log('Movement guidance tests passed: named individual timers, climbing recovery, equipment fallback, structured strength instructions and separate assessment protocol versions.');
+
+// Existing active sessions must not retain a continuous seven-minute climb/rest timer.
+const makeLegacyWarmup=(at,clock)=>{
+ let x=C.sessionFrom(C.createPlan(setup(),{intent:'mixed',minutes:120,now}),now),t=x.tasks[0];
+ t.steps=[{kind:'work',title:'General warm-up',text:'Old general warm-up',sec:300,target:300,unit:'sec'},{kind:'work',title:'Easy climbing',text:'Old combined block',sec:420,target:420,unit:'sec'}];t.n=2;t.at=at;t.clock=clock;
+ t.logs=at?[{step:0,kind:'work',recorded:true,actual:300,elapsed:300}]:[];
+ return [x,t];
+};
+let [legacyVisit,legacyWarm]=makeLegacyWarmup(1,{duration:420,acc:0,started:0});
+assert(C.upgradeWarmup(legacyVisit,legacyWarm).changed);assert.deepEqual(legacyWarm.steps.slice(1).map(z=>[z.kind,z.sec]),[['work',80],['rest',90],['work',80],['rest',90],['work',80]]);assert.equal(legacyWarm.logs.length,1);assert.equal(legacyWarm.at,1);assert.equal(legacyWarm.clock,null);assert(!C.upgradeWarmup(legacyVisit,legacyWarm).changed);
+for(let n=0;n<=3;n++){
+ let [visit,t]=makeLegacyWarmup(1,{duration:420,acc:105,started:0});
+ let prior=JSON.stringify(t);let result=C.upgradeWarmup(visit,t);assert(result.needsCount);assert.equal(JSON.stringify(t),prior);
+ assert(C.upgradeWarmup(visit,t,n).changed);assert.equal(t.warmupMigration[0].reportedAttempts,n);assert.equal(t.warmupMigration[0].clock.acc,105);assert.equal(t.logs.length,1);assert.equal(t.steps.slice(t.at).filter(z=>z.kind==='work').length,3-n);if(n>0&&n<3)assert.equal(t.steps[t.at].kind,'rest');if(n===3)assert.equal(t.at,t.steps.length);
+}
+let [futureVisit,futureWarm]=makeLegacyWarmup(0,{duration:300,acc:15,started:0});assert(C.upgradeWarmup(futureVisit,futureWarm).changed);assert.equal(futureWarm.clock.acc,15);assert.equal(futureWarm.steps[0].title,'General warm-up');
+let [finishedVisit,finishedWarm]=makeLegacyWarmup(1,{duration:420,acc:105,started:0});finishedVisit.ended=true;let original=JSON.stringify(finishedWarm);assert(!C.upgradeWarmup(finishedVisit,finishedWarm).changed);assert.equal(JSON.stringify(finishedWarm),original);
+let midNew=C.sessionFrom(C.createPlan(setup(),{intent:'mixed',minutes:120,now}),now),midWarm=midNew.tasks[0];midWarm.at=6;midWarm.steps[6].unit='sec';midWarm.steps[6].target=80;midWarm.clock={duration:80,acc:20,started:0};assert(C.upgradeWarmup(midNew,midWarm).changed);assert.equal(midWarm.steps[6].target,1);assert.equal(midWarm.clock.acc,20);
+let oldAssessment=JSON.parse(JSON.stringify(firstFixed));oldAssessment.protocol.version=1;oldAssessment.id='old-v1';oldAssessment.date='2026-11-21T12:00:00';oldAssessment.finishedAt=oldAssessment.date;
+measure.sessions.push(oldAssessment);let separated=C.assessmentComparisons(measure,mg,now).filter(q=>q.protocol.id===fx.id);assert.equal(separated.length,2);assert(separated.find(q=>q.protocol.version===1).records.every(r=>r.protocol.version===1));assert(separated.find(q=>q.protocol.version===2).records.every(r=>r.protocol.version===2));
+let oldProfile=JSON.parse(JSON.stringify(measure));oldProfile.sessions=[];oldProfile.assessmentProfiles.find(a=>a.id===fx.id).version=1;assert.equal(C.createAssessment(oldProfile,fx.id,{readiness:'normal',minutes:120,now}).plan.protocol.version,2);
+console.log('Separate rest tests passed: legacy untouched/current timer recovery, completed attempts explicitly reported, no historical mutation, early-finish attempt semantics, and distinct assessment protocol versions.');
