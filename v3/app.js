@@ -97,10 +97,21 @@ function planDayUI(r,today){
  }else if(r.override)p.append(P('This date has an individual schedule change.'));
  root.append(p);
 }
+function instructionList(text){const parts=String(text||'').split('\n').map(p=>p.trim()).filter(Boolean);if(parts.length<=1)return P(parts[0]||'','copy');const list=E('ol','exercise-instructions');for(const part of parts)list.append(E('li','',part));return list;}
+function savedStepText(t,z){
+ // Don't rewrite an already-started prescription or its recorded steps.
+ // For older broad timed blocks, show concrete examples within the saved timer.
+ if(t.variant==='mobility'&&z.title==='Hips & ankles')return 'Start with 30 seconds of seated hip switches on a clear mat: bend knees, place hands behind you, and gently rotate knees toward each side. If there is no clear floor, use alternating standing hip openers with stable support.\nFor 30 seconds on each side, face a stable support with one foot forward, keep its heel down and gently rock the knee forward over the toes. No forced range.';
+ if(t.variant==='mobility'&&z.title==='Shoulders & wrists')return 'For 45 seconds, gently roll the shoulders forward and backward, keeping the neck relaxed.\nFor 45 seconds, make small wrist circles in both directions and slowly open and close your hands. Never pull on fingers.';
+ if(t.variant==='warm'&&z.title==='General warm-up'&&!z.text.includes('saved assessment'))return 'March or walk briskly for 2 minutes, gradually warming up without fatigue.\nUse 30 seconds each for shoulder rolls and wrist circles with hand opens.\nSpend 1 minute alternating supported knee lifts outward, then 30 seconds per side on ankle rocks with heel down and knee tracking over toes.';
+ if(t.variant==='warm'&&z.title==='Easy climbing'&&!z.text.includes('saved assessment'))return 'Choose one very easy boulder below your comfortable grade on large holds. Make one controlled attempt, downclimb where possible, then rest about 90 seconds.\nRepeat on another easy boulder only if fresh, until the seven-minute timer ends. Avoid hard crimps and dynamic catches.';
+ if(t.variant==='warm'&&z.title==='Movement preparation')return 'Spend one minute each on bodyweight squats, unloaded hip hinges, comfortable arm reaches and easy calf raises.\nFor each movement, do 6–8 controlled reps, then rest for the rest of that minute. Keep ranges comfortable and movements slow.';
+ return z.text;
+}
 function previewUI(plan){let c=panel(plan.protocol?.name||C.INTENTS[plan.intent]);c.append(P(plan.gym.name+' · '+(plan.mode==='rest'?'Rest':plan.estimated+' min estimated / '+plan.minutes+' min available')));
  if(plan.mode!=='rest'&&plan.gym.equipment.includes('wall')){let al=C.allocation(plan.tasks),minute=n=>Math.round(n/60)+' min';c.append(line('Climbing practice (with rests)',minute(al.climbing)),line('Warm-up',minute(al.warm)),line('Supplementary strength',minute(al.supplementary)));if(al.finger)c.append(line('Supported finger training',minute(al.finger)));c.append(P('Climbing is the primary work. Estimates include recovery, not continuous time on the wall.'));}
  if(plan.reasons.length){let d=E('details','spaced');d.open=true;d.append(E('summary','','Why this session?'));for(let r of plan.reasons)d.append(P(r));c.append(d);}
- plan.tasks.forEach((t,i)=>{let sec=C.estimateTask(t)+C.transition(plan.tasks[i-1],t);c.append(line(t.name,Math.ceil(sec/60)+' min'));});c.append(P('Estimates include recovery. Extend rest or end early when needed.','subtle'),B(plan.mode==='rest'?'Record rest day':'Start session','primary full',()=>{let s=C.sessionFrom(plan);S.sessions.push(s);S.active=s.ended?null:s.id;draft=null;save();render();}),B('Change session','secondary full',()=>{draft=null;render();}));root.append(c);}
+ plan.tasks.forEach((t,i)=>{let sec=C.estimateTask(t)+C.transition(plan.tasks[i-1],t);c.append(line(t.name,Math.ceil(sec/60)+' min'));if(t.kind==='timed'&&t.steps.length>1){let d=E('details','move-preview');d.append(E('summary','','See movements and timers'));for(const z of t.steps)d.append(line(z.title,timerText(z.sec)));c.append(d);}});c.append(P('Estimates include recovery. Extend rest or end early when needed.','subtle'),B(plan.mode==='rest'?'Record rest day':'Start session','primary full',()=>{let s=C.sessionFrom(plan);S.sessions.push(s);S.active=s.ended?null:s.id;draft=null;save();render();}),B('Change session','secondary full',()=>{draft=null;render();}));root.append(c);}
 function current(s){return s.tasks[s.selected];}
 function nextPending(s,i){let n=s.tasks.findIndex((t,j)=>j>i&&t.status==='pending');return n>=0?n:s.tasks.findIndex(t=>t.status==='pending');}
 function startedTask(t){return !!t&&(t.at>0||t.logs.length||t.status==='done'||t.clock?.started||t.clock?.acc>0);}
@@ -122,7 +133,7 @@ function sessionUI(s){let t=current(s),top=E('div');top.append(E('h2','',s.proto
  let ns=details('Session notes');let n=F('','textarea',s.notes,{maxLength:3000});n.i.oninput=()=>{s.notes=n.i.value;save();};ns.append(n.l);root.append(ns,B('End session now','link',()=>endSession(s)));}
 function guideUI(s,t){let z=t.steps[t.at],isRest=z.kind==='rest',c=panel(isRest?'Rest':t.name);c.classList.add('guide');let w=t.steps.filter(x=>x.kind==='work'),i=t.steps.slice(0,t.at+1).filter(x=>x.kind==='work').length;
  if(!isRest){let desc=z.unit==='sec'?' · '+timerText(z.target):z.unit==='attempt'||z.unit==='catch'?' · one attempt':' · '+z.target+' '+z.unit;c.append(E('h3','',z.title+(z.target!==null?desc:'')));if(t.kind==='climb'&&(z.unit==='attempt'||z.unit==='catch'))c.append(P(w.length+' total attempts across this exercise. Finish one attempt before continuing.'));}
- c.append(P(z.text,'copy'));if(!isRest&&t.suggestedGrade&&t.kind==='climb')c.append(P('Suggested gym grade: '+t.suggestedGrade+' (choose an easier problem if needed).'));
+ c.append(instructionList(s.protocol?z.text:savedStepText(t,z)));if(!isRest&&t.suggestedGrade&&t.kind==='climb')c.append(P('Suggested gym grade: '+t.suggestedGrade+' (choose an easier problem if needed).'));
  if(!t.clock)t.clock={};c.append(timer(t.clock,z.sec,{rest:isRest,stopwatch:!z.sec&&!isRest}));
  if(s.protocol&&!isRest&&String(t.variant||'').startsWith('bench_')){assessmentWorkUI(s,t,z,c);return;}
  let actual=null,outcome=null,moves=null,problem=null,novel=null,grade=null,style=null,limiter=null;
