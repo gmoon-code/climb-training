@@ -22,10 +22,11 @@ function elapsed(c){return (c.acc||0)+(c.started?Math.max(0,Date.now()-c.started
 function left(c){return Math.max(0,Math.ceil(c.duration-elapsed(c)));}
 // Countdown alerts run entirely on the device. Browsers may require an initial tap
 // for audio and may suspend both audio and timers when the phone is locked.
-let restAudio=null;
+let restAudio=null,restClip=null,alertTest=null;
 function restAlertMode(){return ['both','vibration','sound','off'].includes(S.restAlert)?S.restAlert:'both';}
+function soundEnabled(){const mode=restAlertMode();return mode==='both'||mode==='sound';}
 function unlockRestAudio(){
- const mode=restAlertMode();if(mode!=='both'&&mode!=='sound')return Promise.resolve(null);
+ if(!soundEnabled())return Promise.resolve(null);
  try{
   const Audio=window.AudioContext||window.webkitAudioContext;if(!Audio)return Promise.resolve(null);
   if(!restAudio||restAudio.state==='closed')restAudio=new Audio();
@@ -33,24 +34,94 @@ function unlockRestAudio(){
   return Promise.resolve(ctx.resume()).then(()=>ctx.state==='running'?ctx:null).catch(()=>null);
  }catch(e){return Promise.resolve(null);}
 }
+function cueSample(sec){
+ // Clear, short two-tone cue at frequencies that small phone speakers reproduce well.
+ const offset=sec<.24?sec:sec-.33;
+ if(sec>=.24&&sec<.33||offset<0||offset>=.24)return 0;
+ const envelope=Math.min(1,offset/.018,(.24-offset)/.04);
+ return .48*envelope*Math.sin(2*Math.PI*(sec<.24?880:700)*offset);
+}
+function createRestClip(){
+ if(restClip)return restClip;
+ if(typeof window.Audio!=='function')return null;
+ try{
+  // Encode a tiny PCM WAV locally, so the media playback path also works offline.
+  const hz=24000,count=Math.round(hz*.58),bytes=new Uint8Array(44+count*2),view=new DataView(bytes.buffer);
+  const write=(offset,word)=>{for(let i=0;i<word.length;i++)bytes[offset+i]=word.charCodeAt(i);};
+  write(0,'RIFF');view.setUint32(4,bytes.length-8,true);write(8,'WAVE');write(12,'fmt ');view.setUint32(16,16,true);view.setUint16(20,1,true);view.setUint16(22,1,true);view.setUint32(24,hz,true);view.setUint32(28,hz*2,true);view.setUint16(32,2,true);view.setUint16(34,16,true);write(36,'data');view.setUint32(40,count*2,true);
+  for(let i=0;i<count;i++)view.setInt16(44+i*2,Math.round(32767*cueSample(i/hz)),true);
+  let binary='';for(let i=0;i<bytes.length;i+=4096)binary+=String.fromCharCode(...bytes.subarray(i,i+4096));
+  restClip=new window.Audio('data:audio/wav;base64,'+btoa(binary));restClip.preload='auto';restClip.volume=1;return restClip;
+ }catch(e){return null;}
+}
+function prepareRestAudio(){if(!soundEnabled())return Promise.resolve(null);createRestClip();return unlockRestAudio();}
 function playRestSound(ctx=restAudio){
+ // Web Audio is a fallback when the browser rejects ordinary media playback.
  if(!ctx||ctx.state!=='running')return false;
  try{
-  // A very short, soft electronic tone. No downloaded audio or network calls.
-  const osc=ctx.createOscillator(),gain=ctx.createGain(),t=ctx.currentTime;
-  osc.type='triangle';osc.frequency.value=260;gain.gain.setValueAtTime(0,t);
-  gain.gain.linearRampToValueAtTime(.12,t+.025);
-  gain.gain.linearRampToValueAtTime(0,t+.2);
-  osc.connect(gain);gain.connect(ctx.destination);osc.start(t);osc.stop(t+.21);
-  osc.onended=()=>{try{osc.disconnect();gain.disconnect();}catch(e){}};
+  const t=ctx.currentTime;
+  for(const [offset,freq] of [[0,880],[.33,700]]){
+   const osc=ctx.createOscillator(),gain=ctx.createGain(),start=t+offset;
+   osc.type='sine';osc.frequency.value=freq;gain.gain.setValueAtTime(0,start);
+   gain.gain.linearRampToValueAtTime(.48,start+.018);gain.gain.linearRampToValueAtTime(.48,start+.20);gain.gain.linearRampToValueAtTime(0,start+.24);
+   osc.connect(gain);gain.connect(ctx.destination);osc.start(start);osc.stop(start+.25);
+   osc.onended=()=>{try{osc.disconnect();gain.disconnect();}catch(e){}};
+  }
   return true;
  }catch(e){return false;}
 }
-function buzz(){try{return navigator.vibrate?.([150,80,150])===true;}catch(e){return false;}}
-function restAlert(test=false){
- const mode=restAlertMode();if(mode==='off')return;
- if(mode==='both'||mode==='vibration')buzz();
- if(mode==='both'||mode==='sound'){if(test)unlockRestAudio().then(ctx=>playRestSound(ctx));else playRestSound();}
+function buzz(){
+ try{if(typeof navigator.vibrate!=='function')return false;return navigator.vibrate([300,100,300])===true;}catch(e){return false;}
+}
+async function playAlertAudio(test=false){
+ // Call play() directly, within the test's actual user gesture when applicable.
+ const clip=createRestClip();
+ const prepared=test?unlockRestAudio():null;
+ if(clip){
+  try{clip.currentTime=0;clip.muted=false;await clip.play();return 'media';}catch(e){}
+ }
+ const ctx=restAudio?.state==='running'?restAudio:prepared?await prepared:null;
+ return playRestSound(ctx)?'web-audio':'blocked';
+}
+async function restAlert(test=false){
+ const mode=restAlertMode(),vibration=mode==='both'||mode==='vibration'?(typeof navigator.vibrate!=='function'?'unsupported':buzz()?'accepted':'blocked'):'off';
+ const sound=mode==='both'||mode==='sound'?await playAlertAudio(test):'off';
+ return {vibration,sound};
+}
+function alertReport(result){
+ const v={accepted:'Vibration request accepted',blocked:'Vibration request blocked',unsupported:'Browser does not expose vibration',off:'Vibration off'}[result.vibration];
+ const a={media:'Sound playback started', 'web-audio':'Sound alternate playback started',blocked:'Sound playback blocked or unavailable',off:'Sound off'}[result.sound];
+ return v+' · '+a+'. If you still cannot feel or hear it, check device vibration, media volume, Do Not Disturb and browser sound settings.';
+}
+function startAlertTest(status,delayed=false){
+ if(restAlertMode()==='off'){msg(status,'Alerts are off. Choose a mode to test.');return;}
+ alertTest=null;
+ if(!delayed){msg(status,'Testing…');restAlert(true).then(r=>msg(status,alertReport(r)));return;}
+ prepareRestAudio();alertTest={clock:{duration:5,acc:0,started:Date.now(),rung:false},status};msg(status,'Testing in 00:05');
+}
+function tickAlertTest(){
+ if(!alertTest)return;
+ const test=alertTest,remaining=left(test.clock);
+ if(remaining){msg(test.status,'Testing in '+timerText(remaining));return;}
+ alertTest=null;restAlert(false).then(r=>msg(test.status,alertReport(r)));
+}
+let restWake=null,wakePending=false,wakeAttempt=null;
+function syncRestWakeLock(){
+ const clock=activeRestClock(),visible=document.visibilityState==='visible';
+ const shouldKeep=S.keepRestAwake!==false&&visible&&clock?.started&&left(clock)>0&&typeof navigator.wakeLock?.request==='function';
+ if(!shouldKeep){
+  wakeAttempt=null;
+  if(restWake){const lock=restWake;restWake=null;try{Promise.resolve(lock.release()).catch(()=>{});}catch(e){}}
+  return;
+ }
+ // Do not repeatedly request a lock rejected by the OS (e.g. battery saver).
+ if(wakePending||wakeAttempt===clock||restWake)return;
+ wakeAttempt=clock;wakePending=true;
+ navigator.wakeLock.request('screen').then(lock=>{
+  restWake=lock;
+  lock.addEventListener?.('release',()=>{if(restWake===lock)restWake=null;},{once:true});
+  if(S.keepRestAwake===false||document.visibilityState!=='visible'||activeRestClock()!==clock||!clock.started||left(clock)===0){restWake=null;return lock.release();}
+ }).catch(()=>{}).finally(()=>{wakePending=false;});
 }
 function activeRestClock(){
  const s=C.active(S);if(!s)return null;const t=s.tasks[s.selected];
@@ -72,6 +143,7 @@ function timer(c,sec,{rest=false,stopwatch=false}={}){
 function tick(){
  // Recovery continues even while viewing Plan, Progress or Settings. The persisted
  // rung flag prevents duplicate notifications on render, reload or visibility changes.
+ tickAlertTest();syncRestWakeLock();
  const pendingRest=activeRestClock();if(pendingRest&&pendingRest!==timerRender?.c)finishCountdown(pendingRest,true);
  if(!timerRender)return;
  const {c,display,hint,btn,stopwatch,rest}=timerRender,n=stopwatch?Math.floor(elapsed(c)):left(c);
@@ -246,9 +318,10 @@ const PRESETS={custom:[],color:[],v:['VB',...Array.from({length:18},(_,i)=>'V'+i
 function settings(){let c=panel('Training profile'),name=F('Name (optional)','text',S.profile.name,{maxLength:60}),ex=Sel('Climbing experience',[['unknown','Not assessed'],['new','New to climbing'],['intermediate','Regular climber'],['experienced','Experienced with structured training']],S.profile.experience),priority=Sel('Main priority',[['balanced','Balanced climbing development'],['endurance','Endurance'],['dynamic','Dynamic movement'],['finger','Finger strength (if eligible)']],S.profile.priority),eligible=F('I have experience with supported finger holds, no pain, and can use suitable equipment safely.','checkbox',S.profile.fingerEligible);
  let bs=['pull','push','pistol','legRaise'].map((key,i)=>[key,F(['Strict pull-ups','Push-ups','Pistol squats per leg','Controlled leg raises'][i],'number',S.profile.baseline[key]??'',{min:0,max:100,step:1})]);let b=E('details','spaced');b.append(E('summary','','Current abilities (optional)'),P('Self-reported starting values. Update through comparable assessments as training progresses.'));for(let [,f] of bs)b.append(f.l);let m=P('','status');c.append(name.l,ex.l,priority.l,eligible.l,b,m,B('Save profile','primary full',()=>{let bad=bs.some(([,f])=>f.i.value!==''&&(!Number.isInteger(+f.i.value)||+f.i.value<0||+f.i.value>100));if(bad){msg(m,'Enter valid whole-number repetitions.');return;}S.profile={name:name.i.value.trim(),experience:ex.i.value,priority:priority.i.value,fingerEligible:eligible.i.checked,baseline:Object.fromEntries(bs.map(([k,f])=>[k,f.i.value===''?null:+f.i.value]))};save();msg(m,'Saved.');}));root.append(c);
  let sc=panel('Weekly schedule'),days=new Set(S.days),row=E('div','week');for(let d of [1,2,3,4,5,6,0]){let b=B(C.DAY_NAMES[d],days.has(d)?'on':'',()=>{days.has(d)?days.delete(d):days.add(d);b.classList.toggle('on',days.has(d));b.setAttribute('aria-pressed',days.has(d));});b.setAttribute('aria-pressed',days.has(d));row.append(b);}let min=F('Usual available minutes','number',S.minutes,{min:20,max:180,step:5}),st=P('','status');sc.append(P('Choose preferred days. You can train on any day and change time for a single session.'),row,min.l,st,B('Save schedule','primary full',()=>{if(!days.size||+min.i.value<20||+min.i.value>180||!Number.isFinite(+min.i.value)){msg(st,'Choose at least one day and 20–180 minutes.');return;}S.days=[...days];S.minutes=Math.round(+min.i.value);save();msg(st,'Saved.');}));root.append(sc);
- let alerts=panel('Rest timer alert'),mode=Sel('When recovery ends',[['both','Vibration and soft sound'],['vibration','Vibration only'],['sound','Soft sound only'],['off','Off']],restAlertMode()),alertStatus=P('','status');
- mode.i.onchange=()=>{S.restAlert=mode.i.value;save();unlockRestAudio();msg(alertStatus,'Saved.');};
- alerts.append(mode.l,B('Test alert','secondary full',()=>{if(restAlertMode()==='off'){msg(alertStatus,'Alerts are off. Choose a mode to test.');return;}restAlert(true);msg(alertStatus,'Test sent. Check your sound and vibration on this device.');}),alertStatus,P('Keep the app open for reliable alerts. Vibration and sound depend on the device and browser.','subtle'));root.append(alerts);
+ let alerts=panel('Rest timer alert'),mode=Sel('When recovery ends',[['both','Vibration and sound'],['vibration','Vibration only'],['sound','Sound only'],['off','Off']],restAlertMode()),awake=F('Keep screen awake during rest timers','checkbox',S.keepRestAwake!==false),alertStatus=P('','status');
+ mode.i.onchange=()=>{S.restAlert=mode.i.value;alertTest=null;save();prepareRestAudio();msg(alertStatus,'Saved.');};
+ awake.i.onchange=()=>{S.keepRestAwake=awake.i.checked;save();syncRestWakeLock();};
+ alerts.append(mode.l,awake.l,box('row',B('Test alert','secondary',()=>startAlertTest(alertStatus)),B('Test after 5 sec','secondary',()=>startAlertTest(alertStatus,true))),alertStatus,P('Test with media volume turned up. Browser acceptance does not guarantee the phone vibrated or made a sound.','subtle'));root.append(alerts);
  let g=panel('Gyms');for(const x of S.gyms){let r=box('listrow',B(x.name,'',()=>{editingGym=x.id;render();}),E('span','small',x.id===S.gymId?'Default':'Edit'));g.append(r);}g.append(B('Add gym or home profile','secondary full',()=>{let n=C.normalGym({name:'New gym',scale:'custom',grades:[],equipment:['floor']});S.gyms.push(n);editingGym=n.id;save();render();}));root.append(g);
  if(editingGym)gymEdit(C.gymOf(S,editingGym));
  let help=details('Training research and limitations');help.append(P('This rule-based preview uses evidence-informed exercise categories and conservative coaching defaults. It is not a validated training intervention or a medical assessment. Sessions are adjusted by recorded results, not a universal fitness score. Current data are stored locally.'));for(let [label,url] of [['Stien et al. (2023): climbing-specific training','https://pubmed.ncbi.nlm.nih.gov/36636194/'],['Faggian et al. (2025): climbing assessments','https://pubmed.ncbi.nlm.nih.gov/39216626/'],['Currier et al. (2026): resistance training','https://pubmed.ncbi.nlm.nih.gov/41843416/'],['Devise et al. (2022): finger training intensity','https://pubmed.ncbi.nlm.nih.gov/35498522/'],['Climbing recovery (2024)','https://pmc.ncbi.nlm.nih.gov/articles/PMC10885134/'],['Stien et al. (2024): movement practice','https://pubmed.ncbi.nlm.nih.gov/39015173/'],['Saeterbakken et al. (2024): finger strength vs bouldering performance','https://pubmed.ncbi.nlm.nih.gov/39450143/'],['Langer et al. (2024): on-wall and off-wall training','https://pubmed.ncbi.nlm.nih.gov/38976692/'],['Climbing testing review (2023)','https://pmc.ncbi.nlm.nih.gov/articles/PMC10203485/'],['Overuse injury review (2024)','https://pubmed.ncbi.nlm.nih.gov/38162697/']]){let a=E('a','',label);a.href=url;a.target='_blank';a.rel='noopener noreferrer';help.append(box('',a));}root.append(help);}
@@ -360,8 +433,8 @@ function history(){let x=S.sessions.find(s=>s.id===historyId);if(!x){historyId=n
 function backupUI(){let c=panel('Backups'),i=E('input');i.type='file';i.accept='.json,application/json';i.hidden=true;let st=P('','status');c.append(P('Data stay on this device. Export a backup before clearing browser data or switching devices.'),box('row',B('Export backup','secondary',()=>{let a=E('a'),u=URL.createObjectURL(new Blob([JSON.stringify({version:3,state:S},null,2)],{type:'application/json'}));a.href=u;a.download='climb-training-v3-backup.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);}),B('Import backup','secondary',()=>i.click())),i,st);
  i.onchange=async()=>{try{let x=JSON.parse(await i.files[0].text());if(x.version===2&&x.state?.version===2&&x.state.sessions&&typeof x.state.sessions==='object'){if(!confirm('Archive the V2 backup alongside V3 records? The original app will not be changed.'))return;S.legacy={v2:x.state,v1:x.legacy||S.legacy?.v1||null};save();msg(st,'V2 backup archived.');return;}let n=C.normalize(x.state);if(!confirm('Replace V3 data with this backup? Original V2 storage will not be changed.'))return;S=n;blockedStorage=false;save();render();}catch(e){msg(st,'Choose a valid Climb Training backup.');}finally{i.value='';}};root.append(c);}
 for(let v of ['train','plan','progress','settings'])if($(v+'Tab'))$(v+'Tab').onclick=()=>show(v);
-document.addEventListener('click',()=>{unlockRestAudio();},true);
-document.addEventListener('keydown',()=>{unlockRestAudio();},true);
+document.addEventListener('click',()=>{prepareRestAudio();},true);
+document.addEventListener('keydown',()=>{prepareRestAudio();},true);
 setInterval(tick,250);document.addEventListener('visibilitychange',tick);save();render();
 if('serviceWorker'in navigator&&(location.protocol==='https:'||location.hostname==='localhost'))window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(()=>{}));
 
