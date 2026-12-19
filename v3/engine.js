@@ -90,24 +90,58 @@ const wrist='Hold your elbows loosely by your sides. Make five small wrist circl
 const hipMarch='Stand beside a stable support. Lift one knee comfortably, move it slightly to the side and lower the foot.\nAlternate legs slowly, keeping your pelvis and trunk steady. Do not force the knee outward.';
 const ankle=(side)=>'Stand facing a wall or stable support. Place your '+side+' foot forward, toes pointing ahead.\nKeep that heel flat and slowly guide the knee forward over the toes, then return. Repeat gently without bouncing or forcing range.';
 const switches='Sit on a clear mat with knees bent, feet wider than hips and hands behind you for support.\nSlowly lower both knees toward one side, letting your hips rotate; pause briefly and return through the middle. Repeat to the other side.\nUse a comfortable range; a perfect 90-degree position is not required. Keep the movement slow and do not push your knees down.';
-const easyWarm=(grade,round)=>'Choose one very easy boulder '+(grade?'below your comfortable '+grade+' grade':'on large positive holds')+' with a clear landing. '+(round===3?'Only if the first two felt easy, you may choose a slightly more challenging but still comfortable problem.':'Stay well below your limit.')+'\nMake one smooth attempt, with deliberate feet and no hard crimps or dynamic catches. Downclimb where possible, then step off.\nIf you finish early, use the remaining time to rest; do not add another attempt. If you feel cold or stiff, extend easy warm-up before harder work.';
-function warm(g,home,fixed=false){
- if(fixed){
-  // Retain the saved assessment warm-up block lengths and sequence. Repeat previously used preparation when comparing.
-  return timeTask('Warm-up','warm',[
-   timedMove('General warm-up',300,'Repeat your usual saved assessment preparation in this five-minute block. If establishing a baseline, use brisk walking or marching, shoulder rolls, wrist circles, alternating supported knee lifts and ankle rocks.\nMove gently and gradually increase temperature without fatigue; use the same sequence and timing at retest.'),
-   timedMove('Easy climbing',420,'Repeat the same easy-climbing preparation used for your saved assessment. Choose very easy problems on large holds, below your comfortable grade.\nClimb one controlled problem at a time, downclimb where possible and rest between attempts. Avoid hard crimps, dynamic catches and the benchmark problems. Keep this block seven minutes and repeat the same setup and pace at retest.')
-  ]);
- }
+const easyWarm=(grade,round)=>'Choose one very easy boulder '+(grade?'below your comfortable '+grade+' grade':'on large positive holds')+' with a clear landing. '+(round===3?'Only if the first two felt easy, you may choose a slightly more challenging but still comfortable problem.':'Stay well below your limit.')+'\nMake one smooth attempt, with deliberate feet and no hard crimps or dynamic catches. Downclimb where possible, then step off.\nFinish the attempt as soon as you are safely on the floor, even if time remains. The separate recovery timer starts next. Do not add another attempt.';
+const warmRest=()=>rest(90,'Step off the wall. Shake out your hands gently, breathe normally and wait until your forearms feel fresh. The next attempt begins only after this recovery. Extend rest if needed.');
+const warmAttempt=(title,sec,text)=>step('work',title,text,sec,1,'attempt');
+function warmBoulders(g,completed=0){
+ let work=[];
+ for(let i=completed+1;i<=3;i++){if(i>1)work.push(warmRest());work.push(warmAttempt('Warm-up boulder '+i+' of 3',80,easyWarm(g.comfort,i)));}
+ return work;
+}
+function specificPreparation(kind,completed=0){
+ const cue=kind==='finger'?'Keep both feet on stable support. On a large comfortable hold, gradually load your hands using an open hand or comfortable half crimp. Maintain an easy supported load for 3–5 seconds, then return weight to feet before releasing. No hard loading.':kind==='dynamic'?'Choose low, large holds and a clear landing. Shift weight onto a foot, extend through your legs and reach slowly to a nearby positive hold. Step down after one controlled reach; no jumps or forced catches.':'Choose positive holds away from the benchmark problems. Climb one short easy sequence, with deliberate feet and controlled movement, then downclimb. Keep the effort easy and stop before fatigue.';
+ let work=[];
+ for(let i=completed+1;i<=2;i++){work.push(warmRest(),warmAttempt('Assessment preparation '+i+' of 2',45,cue+'\nRepeat the same setup at retest. Finish as soon as safely off the holds; do not repeat within this attempt.'));}
+ return work;
+}
+function warm(g,home){
  let work=[timedMove('Brisk walk or march',120,march),timedMove('Shoulder rolls',30,shoulder),timedMove('Wrist circles and hand opens',30,wrist),timedMove('Alternating hip openers',60,hipMarch),timedMove('Left ankle rocks',30,ankle('left')),timedMove('Right ankle rocks',30,ankle('right'))];
  if(!home&&g.equipment.includes('wall')){
-  for(let i=1;i<=3;i++){if(i>1)work.push(rest(90,'Step off the wall. Shake out your hands gently, breathe normally and wait until your forearms feel fresh. Extend rest if needed.'));work.push(timedMove('Warm-up boulder '+i+' of 3',80,easyWarm(g.comfort,i)));}
+  work.push(...warmBoulders(g));
  }else work.push(
   timedMove('Bodyweight squats',60,'Stand feet about shoulder-width, toes comfortably turned out.\nBend knees and hips as if sitting back toward a chair; keep feet flat and knees following toes. Stand smoothly.\nDo 6–8 easy reps, then rest for the remaining time. No deep or forced range.'),
   timedMove('Unloaded hip hinges',60,'Stand feet hip-width, knees soft, hands on hips.\nPush hips back with a neutral spine; stop at a comfortable hamstring stretch, then stand upright.\nDo 6–8 slow reps, resting for the remainder. Do not round your back.'),
   timedMove('Arm reaches',60,'Stand tall with arms by your sides. Slowly reach both arms forward and upward only as far as comfortable, then lower.\nDo 6–8 easy reps. Keep ribs over hips rather than leaning back; rest for the remaining time.'),
   timedMove('Easy calf raises',60,'Stand near stable support with both feet flat.\nRise slowly onto the balls of both feet, pause and lower with control. Do 6–8 easy reps, then rest.\nKeep ankles steady and avoid bouncing.'));
  return timeTask('Warm-up','warm',work);
+}
+function upgradeWarmup(s,t,completed){
+ if(s.ended||t.variant!=='warm'||t.status!=='pending')return {changed:false};
+ let changed=false;
+ for(let i=t.at;i<t.steps.length;i++){
+  const z=t.steps[i],easy=z.title==='Easy climbing'&&z.sec===420,prep=z.title==='Prepare for this check'&&z.sec===180&&!!s.protocol;
+  if(easy||prep){
+   const max=easy?3:2,started=i===t.at&&(t.clock?.started||t.clock?.acc>0||t.clock?.rung);
+   if(started&&(!Number.isInteger(completed)||completed<0||completed>max))return {changed,needsCount:true,max,title:z.title};
+   const count=started?completed:0;
+   if(started){
+    // The old combined timer never established an attempt count. Preserve the user's report and old clock separately.
+    (t.warmupMigration??=[]).push({date:new Date().toISOString(),step:clone(z),clock:clone(t.clock),reportedAttempts:count});
+   }
+   const replacement=easy?warmBoulders(s.gym,count):specificPreparation(s.protocol.kind,count);
+   // When all attempts are done, the following exercise transition (or assessment preparation) supplies recovery.
+   t.steps.splice(i,1,...replacement);t.n=t.steps.length;
+   if(i===t.at)t.clock=null;
+   if(s.protocol)s.protocolDeviated=true;
+   changed=true;i+=replacement.length-1;completed=undefined;continue;
+  }
+  // The previous release had 80-second work intervals. A warm-up boulder is ONE attempt, not 80 seconds of climbing.
+  if(/^Warm-up boulder [123] of 3$/.test(z.title)&&z.unit==='sec'){
+   const round=Number(z.title.match(/\d/)[0]);t.steps[i]=warmAttempt(z.title,z.sec,easyWarm(s.gym.comfort,round));changed=true;
+   if(s.protocol)s.protocolDeviated=true;
+  }
+ }
+ return {changed};
 }
 function mobility(g){return timeTask('Mobility','mobility',[
  timedMove(g.equipment.includes('floor')?'90–90 hip rotations':'Alternating hip openers',60,g.equipment.includes('floor')?switches:hipMarch),
@@ -220,18 +254,19 @@ const ASSESSMENTS={
  force:{name:'Measured finger force (external)',desc:'Record a force value already measured with a suitable device by a qualified practitioner using the same test protocol. No maximal test instructions are provided here.',metric:'N',n:0}
 };
 function normalAssessment(a){
- if(!a||a.version!==1||!Object.hasOwn(ASSESSMENTS,a.kind)||typeof a.id!=='string'||!a.id||typeof a.gymId!=='string'||!a.gymId||!Array.isArray(a.grades)||!a.grades.every(z=>typeof z==='string'))return null;
+ if(!a||![1,2].includes(a.version)||!Object.hasOwn(ASSESSMENTS,a.kind)||typeof a.id!=='string'||!a.id||typeof a.gymId!=='string'||!a.gymId||!Array.isArray(a.grades)||!a.grades.every(z=>typeof z==='string'))return null;
  let name=safe(a.name,70),setup=safe(a.setup,500),grade=safe(a.grade,32),style=safe(a.style,30);
  if(!name||!setup||!a.scale)return null;
  let problems=Array.isArray(a.problems)?a.problems.map(z=>safe(z,100)):[],expected=a.kind==='fixed'?3:a.kind==='technique'?1:0;
  if(problems.length!==expected||problems.some(z=>!z)||new Set(problems.map(z=>z.toLowerCase())).size!==problems.length)return null;
  if(expected&&(!a.grades.includes(grade)||!Object.hasOwn(STYLES,style)||style==='other'))return null;
- return {version:1,id:safe(a.id),gymId:safe(a.gymId),scale:safe(a.scale),grades:a.grades.map(z=>safe(z,32)),kind:a.kind,name,setup,grade:expected?grade:'',style:expected?style:'',problems,archived:!!a.archived};
+ return {version:a.version,id:safe(a.id),gymId:safe(a.gymId),scale:safe(a.scale),grades:a.grades.map(z=>safe(z,32)),kind:a.kind,name,setup,grade:expected?grade:'',style:expected?style:'',problems,archived:!!a.archived};
 }
 function makeAssessment(g,input){
  if(!g||!input||!Object.hasOwn(ASSESSMENTS,input.kind))return null;
- return normalAssessment({...input,id:id(),version:1,gymId:g.id,scale:g.scale,grades:clone(g.grades),archived:false});
+ return normalAssessment({...input,id:id(),version:assessmentVersion(input),gymId:g.id,scale:g.scale,grades:clone(g.grades),archived:false});
 }
+function assessmentVersion(a){return a.kind==='force'?1:2;}
 function assessmentKey(a){return JSON.stringify([a.version,a.id,a.gymId,a.scale,a.grades,a.kind,a.setup,a.grade,a.style,a.problems]);}
 function assessmentMatches(a,g){return !!g&&a.gymId===g.id&&a.scale===g.scale&&JSON.stringify(a.grades)===JSON.stringify(g.grades);}
 function assessmentEligibility(s,a,g){
@@ -269,10 +304,11 @@ function createAssessment(s,profileId,{readiness='unknown',minutes=s.minutes,now
  const work=s.sessions.filter(x=>x.ended&&+new Date(x.date)<=+now&&x.mode!=='rest'&&(x.mode==='external'||x.externalHard||x.tasks.some(t=>completedWork(t).length))).sort((a,b)=>a.date.localeCompare(b.date));
  if(work.some(x=>localDate(new Date(x.date))===localDate(now)))return {error:'Assessment should be the first training work of the day. Choose another recovered visit.'};
  if(work.length&&+now-new Date(work.at(-1).date)>14*DAY)return {error:'Return with easier climbing after a break before attempting an assessment.'};
- let preparation=warm(g,false,true);preparation.steps.push(step('work','Prepare for this check',a.kind==='finger'?'Keep both feet on stable support and use large comfortable holds. Gradually load your hands with an open hand or comfortable half crimp, then transfer weight back to feet before releasing. Repeat a few easy holds with rests, using the same preparation as at the baseline. No hard loading.':a.kind==='dynamic'?'Choose low, large holds and a clear landing. Shift weight onto a foot, extend through your legs and reach slowly to a nearby positive hold. Step down and recover between reaches. Repeat the same preparation as at baseline; no forced catches.':'Choose positive holds away from the benchmark problems. Climb a short easy sequence, downclimb, and rest. If still fresh, rehearse a slightly more demanding but manageable sequence; step off before fatigue. Repeat the same preparation at retest.',180,180,'sec'));preparation.n=preparation.steps.length;
+ a.version=assessmentVersion(a);
+ let preparation=warm(g,false);preparation.steps.push(...specificPreparation(a.kind));preparation.n=preparation.steps.length;
  let tasks=[preparation,assessmentTask(a,g)],m=Math.round(finite(minutes,20,180,s.minutes)),estimated=Math.ceil(planTime(tasks)/60);
  if(estimated>m)return {error:'Allow at least '+estimated+' minutes for this complete assessment, including rests.'};
- return {plan:{policy:'fixed-assessment',gym:clone(g),intent:'assess',requested:'assess',minutes:m,mode:'normal',tasks,protocol:clone(a),protocolDeviated:false,estimated,reasons:['Repeat the exact saved setup, order, warm-up and rests. This replaces the demanding part of a visit; do not add a second hard session.',ASSESSMENTS[a.kind].desc,'Stop when unsafe or painful. A changed or interrupted test remains in history but is not used for comparison.']}};
+ return {plan:{policy:'fixed-assessment',gym:clone(g),intent:'assess',requested:'assess',minutes:m,mode:'normal',tasks,protocol:clone(a),protocolDeviated:false,estimated,reasons:['The individually timed warm-up is a new assessment protocol; compare only results using this version. Repeat the exact saved setup, order, warm-up and rests. This replaces the demanding part of a visit; do not add a second hard session.',ASSESSMENTS[a.kind].desc,'Stop when unsafe or painful. A changed or interrupted test remains in history but is not used for comparison.']}};
 }
 function recordForce(s,profileId,{value,date,confirmed=false,now=new Date()}={}){
  const a=normalAssessment(s.assessmentProfiles?.find(x=>x.id===profileId)),g=a&&s.gyms.find(x=>x.id===a.gymId),v=Number(value),d=new Date(date);
@@ -574,6 +610,6 @@ function summarize(t,quality='unknown',effort=null,setup=''){
 function restartTask(t,now=new Date()){if(t.clock&&(t.clock.started||t.clock.acc>0)&&t.hard)t.exposureUncertain=true;if(t.logs.length||t.at||t.summary||t.status!=='pending')t.archive.push({date:now.toISOString(),logs:clone(t.logs),summary:clone(t.summary),status:t.status,at:t.at});t.at=0;t.logs=[];t.status='pending';t.summary=null;t.clock=null;t.doneAt=null;}
 function tracked(s){let data=[];for(const x of s.sessions)for(const t of x.tasks){if(!t.summary||!t.summary.logged)continue;data.push({date:x.date,gym:x.gym?.name||'',variant:t.variant,context:t.context,name:t.name,setup:t.setup,metric:t.unit,summary:t.summary,comparable:t.status==='done'&&x.ended&&x.mode==='normal'&&x.recovery!=='poor'&&!t.archive.length&&!!t.setup});}return data.sort((a,b)=>a.date.localeCompare(b.date));}
 function trend(s,now=new Date()){let groups={};for(const r of tracked(s)){let key=[r.variant,r.context,r.setup].join('|');(groups[key]??=[]).push(r);}return Object.values(groups).map(a=>{let z=a.at(-1),b=a.filter(x=>x.comparable);let last=b.at(-1),prev=b.at(-2),older=b.at(-3),status='Insufficient comparable data';if(last&&prev){let cmp=last.summary.n===prev.summary.n&&last.summary.target===prev.summary.target;if(cmp&&last.summary.outcome==='reduce'&&prev.summary.outcome==='reduce')status='Review recovery or dose';else if(last.summary.outcome==='pass'&&prev.summary.outcome==='pass'&&cmp)status='Repeated targets met';else status='Continue observing';if(older&&+new Date(last.date)-+new Date(older.date)>=28*DAY&&last.summary.actual===prev.summary.actual&&prev.summary.actual===older.summary.actual&&last.summary.n===older.summary.n&&last.summary.n===prev.summary.n&&last.summary.target===older.summary.target&&cmp)status='Review training emphasis';}return {last:z,status,records:a};});}
-return {VERSION,KEY,CAP,EQUIP,INTENTS,DAY_NAMES,PHASES,STYLES,LIMITERS,lib,blank,normalize,validState,normalGym,gymOf,active,localDate,parseDay,addDays,daysBetween,weekStart,inWeek,cycleInfo,ASSESSMENTS,normalAssessment,makeAssessment,assessmentEligibility,createAssessment,recordForce,assessmentResult,assessmentComparisons,reviewPeriod,reviewTraining,recoveryReview,calendarRows,dayPlan,setDay,moveDay,forecastSession,hardRecent,exposure,estimateTask,transition,planTime,allocation,gradeEvidence,onWallEvidence,hardAttemptBudget,createPlan,sessionFrom,summarize,restartTask,tracked,trend,completedWork,id};
+return {VERSION,KEY,CAP,EQUIP,INTENTS,DAY_NAMES,PHASES,STYLES,LIMITERS,lib,blank,normalize,validState,normalGym,gymOf,active,localDate,parseDay,addDays,daysBetween,weekStart,inWeek,cycleInfo,ASSESSMENTS,normalAssessment,makeAssessment,assessmentVersion,assessmentEligibility,createAssessment,recordForce,assessmentResult,assessmentComparisons,reviewPeriod,reviewTraining,recoveryReview,calendarRows,dayPlan,setDay,moveDay,forecastSession,hardRecent,exposure,estimateTask,transition,planTime,allocation,gradeEvidence,onWallEvidence,hardAttemptBudget,createPlan,sessionFrom,summarize,restartTask,upgradeWarmup,tracked,trend,completedWork,id};
 });
 
