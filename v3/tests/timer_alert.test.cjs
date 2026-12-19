@@ -16,7 +16,7 @@ const vm=require('node:vm');
  function el(text=''){return {textContent:text,children:[],append(...a){this.children.push(...a);}};}
  const ctx=vm.createContext({
   S:{},C:{active:()=>active},window:{AudioContext:FakeAudio},navigator:{vibrate:()=>{vibrations++;return true;}},
-  Date:{now:()=>now},document:{visibilityState:'visible'},btoa, msg:(el,value)=>{el.textContent=value;},save:()=>{saves++;},timerRender:null,
+  Date:{now:()=>now},document:{visibilityState:'visible'},btoa,setTimeout,clearTimeout,msg:(el,value)=>{el.textContent=value;},save:()=>{saves++;},timerRender:null,
   box:()=>el(),E:()=>el(),P:()=>el(),B:(text,cls,onclick)=>Object.assign(el(text),{onclick})
  });
  vm.runInContext(timerCode,ctx);
@@ -61,5 +61,21 @@ const vm=require('node:vm');
  ctx.document.visibilityState='visible';run('syncRestWakeLock()');await new Promise(setImmediate);assert.equal(requests,2);
  ctx.S.keepRestAwake=false;run('syncRestWakeLock()');assert.equal(releases,2);
  console.log('Android alert tests passed: local WAV media playback, no duplicate audio, fallback, unsupported hardware, five-second test, wake-lock acquisition and release.');
+
+ // Notification-based vibration is opt-in, scoped to selected mode, without automatic permission prompts.
+ let permissionPrompts=0,notifications=[];
+ ctx.window.Notification={permission:'default',requestPermission(){permissionPrompts++;this.permission='granted';return Promise.resolve('granted');}};
+ ctx.navigator={vibrate(){throw Error('ordinary vibration intentionally not used');},serviceWorker:{getRegistration:()=>Promise.resolve({active:{},showNotification:(title,opts)=>{notifications.push({title,opts});return Promise.resolve();}})}};
+ ctx.S.restAlert='android-notification';ctx.S.restNotificationEnabled=false;
+ let noOpt=await run('restAlert(true)');assert.equal(noOpt.notification,'not-enabled');assert.equal(noOpt.sound,'media');assert.equal(permissionPrompts,0);assert.equal(notifications.length,0);
+ assert.match(await run('enableRestNotifications()'),/enabled/);assert.equal(permissionPrompts,1);assert.equal(ctx.S.restNotificationEnabled,true);
+ let testNotice=await run('restAlert(true)');assert.equal(testNotice.notification,'sent');assert.equal(testNotice.vibration,'off');assert.equal(testNotice.sound,'media');assert.equal(notifications.length,1);assert.equal(notifications[0].title,'Climbing rest alert test');assert.equal(notifications[0].opts.tag,'climb-rest-alert');assert.equal(notifications[0].opts.renotify,true);assert.deepEqual(Array.from(notifications[0].opts.vibrate),[300,100,300]);
+ let newRest=await run('restAlert(false)');assert.equal(newRest.notification,'sent');assert.equal(notifications.length,2);assert.equal(notifications[1].title,'Rest finished');
+ ctx.S.restAlert='sound';assert.equal((await run('restAlert(true)')).notification,'off');assert.equal(notifications.length,2);
+ ctx.S.restAlert='android-notification';ctx.window.Notification.permission='denied';assert.equal((await run('restAlert(true)')).notification,'denied');assert.equal(permissionPrompts,1);assert.equal(notifications.length,2);
+ ctx.window.Notification.permission='granted';ctx.navigator.serviceWorker.getRegistration=()=>Promise.resolve(null);assert.equal((await run('restAlert(true)')).notification,'worker-unavailable');
+ assert.equal(await run('boundedAlert(new Promise(()=>{}),"pending",10)'),'pending');
+ assert(run('alertReport({sound:"media",vibration:"off",notification:"sent"})').includes('Android notification sent'));
+ console.log('Notification alert tests passed: no automatic permission prompt, explicit opt-in, Android notification vibration request, preserved media sound, denial, mode changes, and bounded diagnostics.');
 
 })().catch(e=>{console.error(e);process.exitCode=1;});
