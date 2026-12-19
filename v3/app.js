@@ -20,12 +20,65 @@ function render(){timerRender=null;root.replaceChildren();if(tab==='train')train
 function timerText(sec){const n=Math.max(0,Math.floor(sec));return String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0');}
 function elapsed(c){return (c.acc||0)+(c.started?Math.max(0,Date.now()-c.started)/1000:0);}
 function left(c){return Math.max(0,Math.ceil(c.duration-elapsed(c)));}
+// Countdown alerts run entirely on the device. Browsers may require an initial tap
+// for audio and may suspend both audio and timers when the phone is locked.
+let restAudio=null;
+function restAlertMode(){return ['both','vibration','sound','off'].includes(S.restAlert)?S.restAlert:'both';}
+function unlockRestAudio(){
+ const mode=restAlertMode();if(mode!=='both'&&mode!=='sound')return Promise.resolve(null);
+ try{
+  const Audio=window.AudioContext||window.webkitAudioContext;if(!Audio)return Promise.resolve(null);
+  if(!restAudio||restAudio.state==='closed')restAudio=new Audio();
+  const ctx=restAudio;if(ctx.state==='running')return Promise.resolve(ctx);
+  return Promise.resolve(ctx.resume()).then(()=>ctx.state==='running'?ctx:null).catch(()=>null);
+ }catch(e){return Promise.resolve(null);}
+}
+function playRestSound(ctx=restAudio){
+ if(!ctx||ctx.state!=='running')return false;
+ try{
+  // A very short, soft electronic tone. No downloaded audio or network calls.
+  const osc=ctx.createOscillator(),gain=ctx.createGain(),t=ctx.currentTime;
+  osc.type='triangle';osc.frequency.value=260;gain.gain.setValueAtTime(0,t);
+  gain.gain.linearRampToValueAtTime(.12,t+.025);
+  gain.gain.linearRampToValueAtTime(0,t+.2);
+  osc.connect(gain);gain.connect(ctx.destination);osc.start(t);osc.stop(t+.21);
+  osc.onended=()=>{try{osc.disconnect();gain.disconnect();}catch(e){}};
+  return true;
+ }catch(e){return false;}
+}
+function buzz(){try{return navigator.vibrate?.([150,80,150])===true;}catch(e){return false;}}
+function restAlert(test=false){
+ const mode=restAlertMode();if(mode==='off')return;
+ if(mode==='both'||mode==='vibration')buzz();
+ if(mode==='both'||mode==='sound'){if(test)unlockRestAudio().then(ctx=>playRestSound(ctx));else playRestSound();}
+}
+function activeRestClock(){
+ const s=C.active(S);if(!s)return null;const t=s.tasks[s.selected];
+ if(s.transition?.to===s.selected&&t?.status==='pending')return s.transition.clock;
+ if(t?.status==='pending'&&t.steps[t.at]?.kind==='rest')return t.clock;
+ return null;
+}
+function finishCountdown(c,isRest){
+ if(!c||!Number.isFinite(c.duration)||left(c)!==0||c.rung)return false;
+ c.acc=c.duration;c.started=0;c.rung=true;save();
+ if(isRest)restAlert();else buzz();
+ return true;
+}
 function timer(c,sec,{rest=false,stopwatch=false}={}){
  const wrap=box('timerarea'),display=E('div','clock'),hint=P(''),btn=B('Start','primary',()=>{if(c.started){c.acc=elapsed(c);c.started=0;}else{if(!stopwatch&&left(c)===0)c.acc=0;c.started=Date.now();c.rung=false;}save();tick();});
  if(c.duration===undefined){Object.assign(c,{duration:sec,acc:0,started:rest?Date.now():0,rung:false});save();}
- let row=box('row');if(rest)row.append(B('+30 sec','secondary',()=>{c.duration+=30;c.rung=false;if(!c.started)c.started=Date.now();save();tick();}));row.append(btn,B('Reset','secondary',()=>{c.acc=0;c.started=rest?Date.now():0;c.rung=false;save();tick();}));wrap.append(display,hint,row);timerRender={c,display,hint,btn,stopwatch};tick();return wrap;
+ let row=box('row');if(rest)row.append(B('+30 sec','secondary',()=>{c.duration+=30;c.rung=false;if(!c.started)c.started=Date.now();save();tick();}));row.append(btn,B('Reset','secondary',()=>{c.acc=0;c.started=rest?Date.now():0;c.rung=false;save();tick();}));wrap.append(display,hint,row);timerRender={c,display,hint,btn,stopwatch,rest};tick();return wrap;
 }
-function tick(){if(!timerRender)return;const {c,display,hint,btn,stopwatch}=timerRender,n=stopwatch?Math.floor(elapsed(c)):left(c);display.textContent=timerText(n);if(!stopwatch&&n===0&&!c.rung){c.acc=c.duration;c.started=0;c.rung=true;save();try{navigator.vibrate?.([150,80,150]);}catch(e){}}btn.textContent=c.started?'Pause':!stopwatch&&n===0?'Restart':c.acc?'Resume':'Start timer';hint.textContent=stopwatch?(c.started?'Elapsed time':'Start when you begin.'):n===0?'Time is up. Continue only when ready.':c.started?'In progress':'Ready when you are.';}
+function tick(){
+ // Recovery continues even while viewing Plan, Progress or Settings. The persisted
+ // rung flag prevents duplicate notifications on render, reload or visibility changes.
+ const pendingRest=activeRestClock();if(pendingRest&&pendingRest!==timerRender?.c)finishCountdown(pendingRest,true);
+ if(!timerRender)return;
+ const {c,display,hint,btn,stopwatch,rest}=timerRender,n=stopwatch?Math.floor(elapsed(c)):left(c);
+ display.textContent=timerText(n);if(!stopwatch&&n===0)finishCountdown(c,rest);
+ btn.textContent=c.started?'Pause':!stopwatch&&n===0?'Restart':c.acc?'Resume':'Start timer';
+ hint.textContent=stopwatch?(c.started?'Elapsed time':'Start when you begin.'):n===0?'Time is up. Continue only when ready.':c.started?'In progress':'Ready when you are.';
+}
 function pauseCurrent(){let s=C.active(S),t=s?.tasks[s.selected];if(t?.clock?.started&&t.steps[t.at]?.kind==='work'){t.clock.acc=elapsed(t.clock);t.clock.started=0;save();}}
 function status(t){return t.status==='done'?'Completed':t.status==='skipped'?'Skipped':t.at?'In progress':'Upcoming';}
 function weekStrip(){let row=E('div','week'),w=C.localDate(C.weekStart()),rows=C.calendarRows(S,{from:w,to:C.localDate(C.addDays(w,6))});for(let r of rows){let d=C.parseDay(r.date),el=E('div',r.status==='Logged'?'trained':r.planned?'on':'',C.DAY_NAMES[d.getDay()]);el.append(E('div','',String(d.getDate())));row.append(el);}return row;}
@@ -193,6 +246,9 @@ const PRESETS={custom:[],color:[],v:['VB',...Array.from({length:18},(_,i)=>'V'+i
 function settings(){let c=panel('Training profile'),name=F('Name (optional)','text',S.profile.name,{maxLength:60}),ex=Sel('Climbing experience',[['unknown','Not assessed'],['new','New to climbing'],['intermediate','Regular climber'],['experienced','Experienced with structured training']],S.profile.experience),priority=Sel('Main priority',[['balanced','Balanced climbing development'],['endurance','Endurance'],['dynamic','Dynamic movement'],['finger','Finger strength (if eligible)']],S.profile.priority),eligible=F('I have experience with supported finger holds, no pain, and can use suitable equipment safely.','checkbox',S.profile.fingerEligible);
  let bs=['pull','push','pistol','legRaise'].map((key,i)=>[key,F(['Strict pull-ups','Push-ups','Pistol squats per leg','Controlled leg raises'][i],'number',S.profile.baseline[key]??'',{min:0,max:100,step:1})]);let b=E('details','spaced');b.append(E('summary','','Current abilities (optional)'),P('Self-reported starting values. Update through comparable assessments as training progresses.'));for(let [,f] of bs)b.append(f.l);let m=P('','status');c.append(name.l,ex.l,priority.l,eligible.l,b,m,B('Save profile','primary full',()=>{let bad=bs.some(([,f])=>f.i.value!==''&&(!Number.isInteger(+f.i.value)||+f.i.value<0||+f.i.value>100));if(bad){msg(m,'Enter valid whole-number repetitions.');return;}S.profile={name:name.i.value.trim(),experience:ex.i.value,priority:priority.i.value,fingerEligible:eligible.i.checked,baseline:Object.fromEntries(bs.map(([k,f])=>[k,f.i.value===''?null:+f.i.value]))};save();msg(m,'Saved.');}));root.append(c);
  let sc=panel('Weekly schedule'),days=new Set(S.days),row=E('div','week');for(let d of [1,2,3,4,5,6,0]){let b=B(C.DAY_NAMES[d],days.has(d)?'on':'',()=>{days.has(d)?days.delete(d):days.add(d);b.classList.toggle('on',days.has(d));b.setAttribute('aria-pressed',days.has(d));});b.setAttribute('aria-pressed',days.has(d));row.append(b);}let min=F('Usual available minutes','number',S.minutes,{min:20,max:180,step:5}),st=P('','status');sc.append(P('Choose preferred days. You can train on any day and change time for a single session.'),row,min.l,st,B('Save schedule','primary full',()=>{if(!days.size||+min.i.value<20||+min.i.value>180||!Number.isFinite(+min.i.value)){msg(st,'Choose at least one day and 20–180 minutes.');return;}S.days=[...days];S.minutes=Math.round(+min.i.value);save();msg(st,'Saved.');}));root.append(sc);
+ let alerts=panel('Rest timer alert'),mode=Sel('When recovery ends',[['both','Vibration and soft sound'],['vibration','Vibration only'],['sound','Soft sound only'],['off','Off']],restAlertMode()),alertStatus=P('','status');
+ mode.i.onchange=()=>{S.restAlert=mode.i.value;save();unlockRestAudio();msg(alertStatus,'Saved.');};
+ alerts.append(mode.l,B('Test alert','secondary full',()=>{if(restAlertMode()==='off'){msg(alertStatus,'Alerts are off. Choose a mode to test.');return;}restAlert(true);msg(alertStatus,'Test sent. Check your sound and vibration on this device.');}),alertStatus,P('Keep the app open for reliable alerts. Vibration and sound depend on the device and browser.','subtle'));root.append(alerts);
  let g=panel('Gyms');for(const x of S.gyms){let r=box('listrow',B(x.name,'',()=>{editingGym=x.id;render();}),E('span','small',x.id===S.gymId?'Default':'Edit'));g.append(r);}g.append(B('Add gym or home profile','secondary full',()=>{let n=C.normalGym({name:'New gym',scale:'custom',grades:[],equipment:['floor']});S.gyms.push(n);editingGym=n.id;save();render();}));root.append(g);
  if(editingGym)gymEdit(C.gymOf(S,editingGym));
  let help=details('Training research and limitations');help.append(P('This rule-based preview uses evidence-informed exercise categories and conservative coaching defaults. It is not a validated training intervention or a medical assessment. Sessions are adjusted by recorded results, not a universal fitness score. Current data are stored locally.'));for(let [label,url] of [['Stien et al. (2023): climbing-specific training','https://pubmed.ncbi.nlm.nih.gov/36636194/'],['Faggian et al. (2025): climbing assessments','https://pubmed.ncbi.nlm.nih.gov/39216626/'],['Currier et al. (2026): resistance training','https://pubmed.ncbi.nlm.nih.gov/41843416/'],['Devise et al. (2022): finger training intensity','https://pubmed.ncbi.nlm.nih.gov/35498522/'],['Climbing recovery (2024)','https://pmc.ncbi.nlm.nih.gov/articles/PMC10885134/'],['Stien et al. (2024): movement practice','https://pubmed.ncbi.nlm.nih.gov/39015173/'],['Saeterbakken et al. (2024): finger strength vs bouldering performance','https://pubmed.ncbi.nlm.nih.gov/39450143/'],['Langer et al. (2024): on-wall and off-wall training','https://pubmed.ncbi.nlm.nih.gov/38976692/'],['Climbing testing review (2023)','https://pmc.ncbi.nlm.nih.gov/articles/PMC10203485/'],['Overuse injury review (2024)','https://pubmed.ncbi.nlm.nih.gov/38162697/']]){let a=E('a','',label);a.href=url;a.target='_blank';a.rel='noopener noreferrer';help.append(box('',a));}root.append(help);}
@@ -304,6 +360,8 @@ function history(){let x=S.sessions.find(s=>s.id===historyId);if(!x){historyId=n
 function backupUI(){let c=panel('Backups'),i=E('input');i.type='file';i.accept='.json,application/json';i.hidden=true;let st=P('','status');c.append(P('Data stay on this device. Export a backup before clearing browser data or switching devices.'),box('row',B('Export backup','secondary',()=>{let a=E('a'),u=URL.createObjectURL(new Blob([JSON.stringify({version:3,state:S},null,2)],{type:'application/json'}));a.href=u;a.download='climb-training-v3-backup.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);}),B('Import backup','secondary',()=>i.click())),i,st);
  i.onchange=async()=>{try{let x=JSON.parse(await i.files[0].text());if(x.version===2&&x.state?.version===2&&x.state.sessions&&typeof x.state.sessions==='object'){if(!confirm('Archive the V2 backup alongside V3 records? The original app will not be changed.'))return;S.legacy={v2:x.state,v1:x.legacy||S.legacy?.v1||null};save();msg(st,'V2 backup archived.');return;}let n=C.normalize(x.state);if(!confirm('Replace V3 data with this backup? Original V2 storage will not be changed.'))return;S=n;blockedStorage=false;save();render();}catch(e){msg(st,'Choose a valid Climb Training backup.');}finally{i.value='';}};root.append(c);}
 for(let v of ['train','plan','progress','settings'])if($(v+'Tab'))$(v+'Tab').onclick=()=>show(v);
+document.addEventListener('click',()=>{unlockRestAudio();},true);
+document.addEventListener('keydown',()=>{unlockRestAudio();},true);
 setInterval(tick,250);document.addEventListener('visibilitychange',tick);save();render();
 if('serviceWorker'in navigator&&(location.protocol==='https:'||location.hostname==='localhost'))window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(()=>{}));
 
