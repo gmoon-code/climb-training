@@ -272,3 +272,77 @@ let oldAssessment=JSON.parse(JSON.stringify(firstFixed));oldAssessment.protocol.
 measure.sessions.push(oldAssessment);let separated=C.assessmentComparisons(measure,mg,now).filter(q=>q.protocol.id===fx.id);assert.equal(separated.length,2);assert(separated.find(q=>q.protocol.version===1).records.every(r=>r.protocol.version===1));assert(separated.find(q=>q.protocol.version===2).records.every(r=>r.protocol.version===2));
 let oldProfile=JSON.parse(JSON.stringify(measure));oldProfile.sessions=[];oldProfile.assessmentProfiles.find(a=>a.id===fx.id).version=1;assert.equal(C.createAssessment(oldProfile,fx.id,{readiness:'normal',minutes:120,now}).plan.protocol.version,2);
 console.log('Separate rest tests passed: legacy untouched/current timer recovery, completed attempts explicitly reported, no historical mutation, early-finish attempt semantics, and distinct assessment protocol versions.');
+
+{
+// Adaptive difficulty: a reported grade gap changes training, not the grade or assessment protocol.
+const gapAthlete=setup(),gg=gapAthlete.gyms[0];gg.bridge=true;
+assert(C.gradeGap(gapAthlete,gg,now).active);
+assert(!C.gradeGap(gapAthlete,{...gg,id:'different',bridge:false},now).active);
+assert(!C.gradeGap(gapAthlete,{...gg,project:gg.working},now).active);
+assert(C.normalize(JSON.parse(JSON.stringify(gapAthlete))).gyms[0].bridge);
+const original=JSON.stringify(gapAthlete),gapLimit=C.createPlan(gapAthlete,{intent:'limit',minutes:120,now}),gapMixed=C.createPlan(gapAthlete,{intent:'mixed',minutes:120,now}),gapCheck=C.createPlan(gapAthlete,{intent:'assess',minutes:120,now});
+const limitAttempts=gapLimit.tasks.filter(t=>['limit','project'].includes(t.variant)).reduce((sum,t)=>sum+t.n,0);
+assert(limitAttempts<=C.hardAttemptBudget(gapAthlete,gg,now));
+assert.equal(gapLimit.tasks.find(t=>t.variant==='project').n,2);
+assert(gapLimit.tasks.find(t=>t.variant==='project').steps.filter(z=>z.kind==='work').every(z=>z.text.includes('one safely accessible move')));
+assert(gapMixed.tasks.find(t=>t.variant==='volume').suggestedGrade==='Red');
+assert.equal(gapMixed.tasks.find(t=>t.variant==='volume').n,6);
+assert(gapMixed.tasks.find(t=>t.variant==='volume').steps.every(z=>z.kind==='rest'||z.text.includes('5–6/10')));
+const checkIndex=gapCheck.tasks.findIndex(t=>t.variant==='assessment'),projectIndex=gapCheck.tasks.findIndex(t=>t.variant==='project');
+assert(checkIndex>=0&&projectIndex>checkIndex);
+assert(gapCheck.tasks[checkIndex].steps.filter(z=>z.kind==='rest').every(z=>z.sec===240));
+assert(gapCheck.tasks[projectIndex].steps.some(z=>z.text.includes('Optional after the performance check')));
+assert(gapCheck.tasks.filter(t=>['assessment','project'].includes(t.variant)).reduce((sum,t)=>sum+t.n,0)<=C.hardAttemptBudget(gapAthlete,gg,now));
+assert.equal(JSON.stringify(gapAthlete),original,'previews cannot alter profile or records');
+for(const m of [20,30,45,60,90,120,180])for(const intent of ['limit','mixed','assess','aero','power','dynamic','recovery']){
+ const p=C.createPlan(gapAthlete,{intent,minutes:m,now}),allocation=C.allocation(p.tasks);
+ assert(p.estimated<=m);assert(allocation.supplementary<=allocation.climbing*.5);
+}
+const afterHard=C.sessionFrom(gapLimit,new Date(+now-86400000));
+afterHard.tasks.find(t=>t.variant==='project').logs.push({kind:'work',recorded:true,outcome:'partial',actual:0,moves:2});
+afterHard.ended=true;afterHard.finishedAt=afterHard.date;afterHard.recovery='normal';gapAthlete.sessions.push(afterHard);
+assert(!C.createPlan(gapAthlete,{intent:'assess',now}).tasks.some(t=>t.hard));
+assert(C.createPlan(gapAthlete,{intent:'mixed',now}).tasks.find(t=>t.variant==='volume')?.suggestedGrade!=='Red');
+assert.equal(C.createPlan(gapAthlete,{intent:'limit',readiness:'pain',now}).tasks.length,0);
+const newGap=setup();newGap.gyms[0].bridge=true;newGap.profile.experience='new';
+assert(!C.createPlan(newGap,{intent:'assess',now}).tasks.some(t=>t.hard));
+
+// A completed too-easy strength dose advances only modestly, with confirmed recovery.
+let easyStrength=setup(),oldEasy=makeCompleted(easyStrength,'mixed',3);
+oldEasy.summary=C.summarize(oldEasy,'good',6,'same');
+assert.equal(oldEasy.summary.outcome,'easy');
+assert.equal(C.createPlan(easyStrength,{intent:'mixed',now}).tasks.find(t=>t.variant==='assisted-bar').target,5);
+oldEasy.summary.outcome='hold'; // legacy easy exercise summaries
+assert.equal(C.createPlan(easyStrength,{intent:'mixed',now}).tasks.find(t=>t.variant==='assisted-bar').target,5);
+easyStrength.sessions[0].recovery='unknown';
+assert.equal(C.createPlan(easyStrength,{intent:'mixed',now}).tasks.find(t=>t.variant==='assisted-bar').target,4);
+easyStrength.sessions[0].recovery='normal';oldEasy.summary.complete=false;
+assert.equal(C.createPlan(easyStrength,{intent:'mixed',now}).tasks.find(t=>t.variant==='assisted-bar').target,4);
+let projectTask=gapLimit.tasks.find(t=>t.variant==='project');
+projectTask.logs=[{kind:'work',recorded:true,outcome:'partial',moves:2,challenge:'easy'}];
+assert(C.attemptCue(projectTask).includes('one safely reachable move'));
+projectTask.logs[0].challenge='hard';assert(C.attemptCue(projectTask).includes('Shorten the link'));
+projectTask.logs[0].challenge='easy';projectTask.logs[0].outcome='miss';assert.equal(C.attemptCue(projectTask),'');
+const checkTask=gapCheck.tasks[checkIndex];checkTask.logs=[{kind:'work',recorded:true,outcome:'complete',challenge:'easy'}];assert.equal(C.attemptCue(checkTask),'');
+let mild=setup(),mildDate=new Date(+now-5*86400000),mildSession=C.sessionFrom(C.createPlan(mild,{intent:'mixed',minutes:120,now:mildDate}),mildDate),vol=mildSession.tasks.find(t=>t.variant==='volume');
+for(const t of mildSession.tasks.filter(t=>t.kind==='climb')){t.logs=t.steps.filter(z=>z.kind==='work').map(z=>({kind:'work',recorded:true,actual:z.target,outcome:'complete'}));t.status='done';t.at=t.steps.length;t.summary=C.summarize(t,'good',null,'same');}mildSession.ended=true;mildSession.finishedAt=mildSession.date;mildSession.recovery='normal';mildSession.challenge='easy';mild.sessions.push(mildSession);
+assert.equal(C.createPlan(mild,{intent:'mixed',minutes:120,now}).tasks.find(t=>t.variant==='volume').n,5);
+mildSession.recovery='unknown';
+assert.equal(C.createPlan(mild,{intent:'mixed',minutes:120,now}).tasks.find(t=>t.variant==='volume').n,4);
+let ae=setup(),aeroTask=makeCompleted(ae,'aero',3,'same','aero');
+aeroTask.summary=C.summarize(aeroTask,'good',1,'same');
+assert.equal(aeroTask.summary.outcome,'easy');
+assert.equal(C.createPlan(ae,{intent:'aero',now}).tasks.find(t=>t.variant==='aero').target,360);
+ae.sessions[0].recovery='unknown';assert.equal(C.createPlan(ae,{intent:'aero',now}).tasks.find(t=>t.variant==='aero').target,300);
+let pe=setup(),powerTask=makeCompleted(pe,'power',3,'same','power');powerTask.logs.filter(z=>z.kind==='work').forEach(z=>z.moves=10);
+powerTask.summary=C.summarize(powerTask,'good',2,'same');assert.equal(powerTask.summary.outcome,'easy');
+assert.equal(C.createPlan(pe,{intent:'power',now}).tasks.find(t=>t.variant==='power').target,35);
+let observed=setup();
+for(const d of [9,4]){
+ const dt=new Date(+now-d*86400000),x=C.sessionFrom(C.createPlan(setup(),{intent:'assess',now:dt,minutes:120}),dt),t=x.tasks.find(t=>t.variant==='assessment');
+ t.logs=Array.from({length:4},(_,i)=>({kind:'work',recorded:true,actual:1,outcome:'complete',grade:'Red',problem:'distinct-'+d+'-'+i,novel:'new',style:'vertical'}));t.status='done';t.at=t.steps.length;t.summary=C.summarize(t,'good',null,'same');x.ended=true;x.recovery='normal';x.finishedAt=x.date;observed.sessions.push(x);
+}
+assert.equal(C.gradeGap(observed,observed.gyms[0],now).source,'observed');
+observed.sessions[0].recovery='unknown';assert(!C.gradeGap(observed,observed.gyms[0],now).active);
+console.log('Adaptive tests passed: grade-gap calibration, preserved grades/check rests and hard budget, mixed feedback, strength underload, cue safety, recovery and time caps.');
+}
