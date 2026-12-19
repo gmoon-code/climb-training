@@ -69,6 +69,13 @@ with sync_playwright() as pw:
     assert sum(z["sec"] for z in warm_steps)==720
     assert [z["sec"] for z in warm_steps if z["kind"]=="rest"]==[90,90]
     for z in warm_steps:
+        if z["unit"]=="attempt":
+            # Finish the attempt without waiting out its maximum duration; rest starts immediately.
+            p.get_by_role("button",name="Attempt finished",exact=True).click()
+            if z["title"].startswith("Warm-up boulder") and not z["title"].startswith("Warm-up boulder 3"):
+                p.get_by_role("heading",name="Rest",exact=True).wait_for()
+                assert p.evaluate("JSON.parse(localStorage.getItem('climb-training-v3')).sessions.find(x=>!x.ended).tasks[0].clock.duration")==90
+            continue
         p.evaluate("""()=>{let s=JSON.parse(localStorage.getItem('climb-training-v3'));let x=s.sessions.find(x=>x.id===s.active);x.tasks[0].clock.acc=x.tasks[0].clock.duration;x.tasks[0].clock.started=0;localStorage.setItem('climb-training-v3',JSON.stringify(s));}""")
         p.reload()
         p.get_by_role("button",name="Rest finished" if z["kind"]=="rest" else "Step finished",exact=True).click()
