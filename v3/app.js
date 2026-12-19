@@ -23,8 +23,8 @@ function left(c){return Math.max(0,Math.ceil(c.duration-elapsed(c)));}
 // Countdown alerts run entirely on the device. Browsers may require an initial tap
 // for audio and may suspend both audio and timers when the phone is locked.
 let restAudio=null,restClip=null,alertTest=null;
-function restAlertMode(){return ['both','vibration','sound','off'].includes(S.restAlert)?S.restAlert:'both';}
-function soundEnabled(){const mode=restAlertMode();return mode==='both'||mode==='sound';}
+function restAlertMode(){return ['both','vibration','sound','android-notification','off'].includes(S.restAlert)?S.restAlert:'both';}
+function soundEnabled(){const mode=restAlertMode();return mode==='both'||mode==='sound'||mode==='android-notification';}
 function unlockRestAudio(){
  if(!soundEnabled())return Promise.resolve(null);
  try{
@@ -83,27 +83,69 @@ async function playAlertAudio(test=false){
  const ctx=restAudio?.state==='running'?restAudio:prepared?await prepared:null;
  return playRestSound(ctx)?'web-audio':'blocked';
 }
+function notificationStatus(){
+ const api=window.Notification;
+ if(!api||!navigator.serviceWorker)return 'unsupported';
+ if(api.permission==='denied')return 'denied';
+ if(api.permission!=='granted'||S.restNotificationEnabled!==true)return 'not-enabled';
+ return 'enabled';
+}
+async function enableRestNotifications(){
+ const api=window.Notification;
+ if(restAlertMode()!=='android-notification')return 'Select Sound + Android notification first.';
+ if(!api||!navigator.serviceWorker)return 'This browser does not support system notifications. The ordinary sound alert is still available.';
+ try{
+  // Only this explicit Settings action requests permission; timers and tests never prompt.
+  const permission=api.permission==='granted'?'granted':await api.requestPermission();
+  if(permission!=='granted'){S.restNotificationEnabled=false;save();return 'Notification permission not granted. Sound remains enabled.';}
+  S.restNotificationEnabled=true;save();return 'Notification alerts enabled. Press Test alert to check Android notification vibration.';
+ }catch(e){return 'Could not request notification permission in this browser. Sound remains enabled.';}
+}
+async function sendRestNotification(test=false){
+ const state=notificationStatus();if(state!=='enabled')return state;
+ try{
+  const registration=await navigator.serviceWorker.getRegistration();
+  if(!registration?.active||typeof registration.showNotification!=='function')return 'worker-unavailable';
+  // Recheck the opt-in in case the user switched modes while waiting.
+  if(restAlertMode()!=='android-notification'||notificationStatus()!=='enabled')return 'off';
+  await registration.showNotification(test?'Climbing rest alert test':'Rest finished',{
+   body:test?'This is a test of the climbing timer notification.':'Your recovery timer has ended. Continue when you are ready.',
+   icon:'../icon-192.png',tag:'climb-rest-alert',renotify:true,vibrate:[300,100,300],data:{climbRestAlert:true}
+  });
+  return 'sent';
+ }catch(e){return 'failed';}
+}
+function boundedAlert(p,fallback,ms=3500){
+ // Don't leave the tester on "Testing…" when a browser never resolves playback.
+ let timer;return Promise.race([Promise.resolve(p).catch(()=>fallback),new Promise(resolve=>{timer=setTimeout(()=>resolve(fallback),ms);})]).finally(()=>clearTimeout(timer));
+}
 async function restAlert(test=false){
  const mode=restAlertMode(),vibration=mode==='both'||mode==='vibration'?(typeof navigator.vibrate!=='function'?'unsupported':buzz()?'accepted':'blocked'):'off';
- const sound=mode==='both'||mode==='sound'?await playAlertAudio(test):'off';
- return {vibration,sound};
+ const soundTask=soundEnabled()?boundedAlert(playAlertAudio(test),'pending'):Promise.resolve('off');
+ const notificationTask=mode==='android-notification'?boundedAlert(sendRestNotification(test),'pending'):Promise.resolve('off');
+ const [sound,notification]=await Promise.all([soundTask,notificationTask]);
+ return {vibration,sound,notification};
 }
 function alertReport(result){
  const v={accepted:'Vibration request accepted',blocked:'Vibration request blocked',unsupported:'Browser does not expose vibration',off:'Vibration off'}[result.vibration];
- const a={media:'Sound playback started', 'web-audio':'Sound alternate playback started',blocked:'Sound playback blocked or unavailable',off:'Sound off'}[result.sound];
- return v+' · '+a+'. If you still cannot feel or hear it, check device vibration, media volume, Do Not Disturb and browser sound settings.';
+ const a={media:'Sound playback started','web-audio':'Sound alternate playback started',blocked:'Sound playback blocked or unavailable',pending:'Sound playback was not confirmed',off:'Sound off'}[result.sound];
+ if(result.notification&&result.notification!=='off'){
+  const n={sent:'Android notification sent; Android decides whether it vibrates', 'not-enabled':'Notification vibration not enabled — use Enable notifications',denied:'Notification permission denied',unsupported:'System notifications unavailable in this browser','worker-unavailable':'Notification service not ready — reopen the app',failed:'Notification could not be sent',pending:'Notification delivery was not confirmed'}[result.notification];
+  return n+' · '+a+'.';
+ }
+ return v+' · '+a+'. If sound works but vibration is unavailable, try Sound + Android notification. No touch or keyboard feedback is required.';
 }
 function startAlertTest(status,delayed=false){
  if(restAlertMode()==='off'){msg(status,'Alerts are off. Choose a mode to test.');return;}
  alertTest=null;
- if(!delayed){msg(status,'Testing…');restAlert(true).then(r=>msg(status,alertReport(r)));return;}
+ if(!delayed){msg(status,'Testing…');restAlert(true).then(r=>msg(status,alertReport(r))).catch(()=>msg(status,'Alert test failed. Sound and vibration could not be confirmed.'));return;}
  prepareRestAudio();alertTest={clock:{duration:5,acc:0,started:Date.now(),rung:false},status};msg(status,'Testing in 00:05');
 }
 function tickAlertTest(){
  if(!alertTest)return;
  const test=alertTest,remaining=left(test.clock);
  if(remaining){msg(test.status,'Testing in '+timerText(remaining));return;}
- alertTest=null;restAlert(false).then(r=>msg(test.status,alertReport(r)));
+ alertTest=null;restAlert(false).then(r=>msg(test.status,alertReport(r))).catch(()=>msg(test.status,'Alert test failed. Sound and vibration could not be confirmed.'));
 }
 let restWake=null,wakePending=false,wakeAttempt=null;
 function syncRestWakeLock(){
@@ -318,10 +360,15 @@ const PRESETS={custom:[],color:[],v:['VB',...Array.from({length:18},(_,i)=>'V'+i
 function settings(){let c=panel('Training profile'),name=F('Name (optional)','text',S.profile.name,{maxLength:60}),ex=Sel('Climbing experience',[['unknown','Not assessed'],['new','New to climbing'],['intermediate','Regular climber'],['experienced','Experienced with structured training']],S.profile.experience),priority=Sel('Main priority',[['balanced','Balanced climbing development'],['endurance','Endurance'],['dynamic','Dynamic movement'],['finger','Finger strength (if eligible)']],S.profile.priority),eligible=F('I have experience with supported finger holds, no pain, and can use suitable equipment safely.','checkbox',S.profile.fingerEligible);
  let bs=['pull','push','pistol','legRaise'].map((key,i)=>[key,F(['Strict pull-ups','Push-ups','Pistol squats per leg','Controlled leg raises'][i],'number',S.profile.baseline[key]??'',{min:0,max:100,step:1})]);let b=E('details','spaced');b.append(E('summary','','Current abilities (optional)'),P('Self-reported starting values. Update through comparable assessments as training progresses.'));for(let [,f] of bs)b.append(f.l);let m=P('','status');c.append(name.l,ex.l,priority.l,eligible.l,b,m,B('Save profile','primary full',()=>{let bad=bs.some(([,f])=>f.i.value!==''&&(!Number.isInteger(+f.i.value)||+f.i.value<0||+f.i.value>100));if(bad){msg(m,'Enter valid whole-number repetitions.');return;}S.profile={name:name.i.value.trim(),experience:ex.i.value,priority:priority.i.value,fingerEligible:eligible.i.checked,baseline:Object.fromEntries(bs.map(([k,f])=>[k,f.i.value===''?null:+f.i.value]))};save();msg(m,'Saved.');}));root.append(c);
  let sc=panel('Weekly schedule'),days=new Set(S.days),row=E('div','week');for(let d of [1,2,3,4,5,6,0]){let b=B(C.DAY_NAMES[d],days.has(d)?'on':'',()=>{days.has(d)?days.delete(d):days.add(d);b.classList.toggle('on',days.has(d));b.setAttribute('aria-pressed',days.has(d));});b.setAttribute('aria-pressed',days.has(d));row.append(b);}let min=F('Usual available minutes','number',S.minutes,{min:20,max:180,step:5}),st=P('','status');sc.append(P('Choose preferred days. You can train on any day and change time for a single session.'),row,min.l,st,B('Save schedule','primary full',()=>{if(!days.size||+min.i.value<20||+min.i.value>180||!Number.isFinite(+min.i.value)){msg(st,'Choose at least one day and 20–180 minutes.');return;}S.days=[...days];S.minutes=Math.round(+min.i.value);save();msg(st,'Saved.');}));root.append(sc);
- let alerts=panel('Rest timer alert'),mode=Sel('When recovery ends',[['both','Vibration and sound'],['vibration','Vibration only'],['sound','Sound only'],['off','Off']],restAlertMode()),awake=F('Keep screen awake during rest timers','checkbox',S.keepRestAwake!==false),alertStatus=P('','status');
- mode.i.onchange=()=>{S.restAlert=mode.i.value;alertTest=null;save();prepareRestAudio();msg(alertStatus,'Saved.');};
+ let alerts=panel('Rest timer alert'),mode=Sel('When recovery ends',[['both','Vibration and sound'],['vibration','Vibration only'],['sound','Sound only'],['android-notification','Sound + Android notification'],['off','Off']],restAlertMode()),awake=F('Keep screen awake during rest timers','checkbox',S.keepRestAwake!==false),alertStatus=P('','status');
+ alertStatus.setAttribute('role','status');alertStatus.setAttribute('aria-live','polite');
+ const permissionBtn=B('Enable notifications','secondary full',async()=>{msg(alertStatus,'Requesting notification permission…');msg(alertStatus,await enableRestNotifications());});
+ const notificationHelp=box('spaced',P('Use this option if ordinary vibration does not work. It displays one Android notification when each rest ends. Android controls its vibration and may also play a notification sound. Touch and keyboard feedback do not need to be turned on.'),permissionBtn);
+ function showNotificationOptions(){notificationHelp.hidden=mode.i.value!=='android-notification';}
+ mode.i.onchange=()=>{S.restAlert=mode.i.value;alertTest=null;save();prepareRestAudio();showNotificationOptions();msg(alertStatus,mode.i.value==='android-notification'&&notificationStatus()!=='enabled'?'Tap Enable notifications, then test the alert.':'Saved.');};
  awake.i.onchange=()=>{S.keepRestAwake=awake.i.checked;save();syncRestWakeLock();};
- alerts.append(mode.l,awake.l,box('row',B('Test alert','secondary',()=>startAlertTest(alertStatus)),B('Test after 5 sec','secondary',()=>startAlertTest(alertStatus,true))),alertStatus,P('Test with media volume turned up. Browser acceptance does not guarantee the phone vibrated or made a sound.','subtle'));root.append(alerts);
+ showNotificationOptions();
+ alerts.append(mode.l,notificationHelp,awake.l,box('row',B('Test alert','secondary',()=>startAlertTest(alertStatus)),B('Test after 5 sec','secondary',()=>startAlertTest(alertStatus,true))),alertStatus,P('Test with media volume turned up. Browser acceptance does not guarantee the phone vibrated or made a sound.','subtle'));root.append(alerts);
  let g=panel('Gyms');for(const x of S.gyms){let r=box('listrow',B(x.name,'',()=>{editingGym=x.id;render();}),E('span','small',x.id===S.gymId?'Default':'Edit'));g.append(r);}g.append(B('Add gym or home profile','secondary full',()=>{let n=C.normalGym({name:'New gym',scale:'custom',grades:[],equipment:['floor']});S.gyms.push(n);editingGym=n.id;save();render();}));root.append(g);
  if(editingGym)gymEdit(C.gymOf(S,editingGym));
  let help=details('Training research and limitations');help.append(P('This rule-based preview uses evidence-informed exercise categories and conservative coaching defaults. It is not a validated training intervention or a medical assessment. Sessions are adjusted by recorded results, not a universal fitness score. Current data are stored locally.'));for(let [label,url] of [['Stien et al. (2023): climbing-specific training','https://pubmed.ncbi.nlm.nih.gov/36636194/'],['Faggian et al. (2025): climbing assessments','https://pubmed.ncbi.nlm.nih.gov/39216626/'],['Currier et al. (2026): resistance training','https://pubmed.ncbi.nlm.nih.gov/41843416/'],['Devise et al. (2022): finger training intensity','https://pubmed.ncbi.nlm.nih.gov/35498522/'],['Climbing recovery (2024)','https://pmc.ncbi.nlm.nih.gov/articles/PMC10885134/'],['Stien et al. (2024): movement practice','https://pubmed.ncbi.nlm.nih.gov/39015173/'],['Saeterbakken et al. (2024): finger strength vs bouldering performance','https://pubmed.ncbi.nlm.nih.gov/39450143/'],['Langer et al. (2024): on-wall and off-wall training','https://pubmed.ncbi.nlm.nih.gov/38976692/'],['Climbing testing review (2023)','https://pmc.ncbi.nlm.nih.gov/articles/PMC10203485/'],['Overuse injury review (2024)','https://pubmed.ncbi.nlm.nih.gov/38162697/']]){let a=E('a','',label);a.href=url;a.target='_blank';a.rel='noopener noreferrer';help.append(box('',a));}root.append(help);}
