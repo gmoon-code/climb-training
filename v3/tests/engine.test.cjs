@@ -225,3 +225,26 @@ let otherAssessmentGym=C.normalGym({...mg,id:'rotating-gym'});assert.equal(C.ass
 let gradeChanged=C.normalGym({...mg,grades:['Pink','Orange','Red','Brown']});assert(C.assessmentEligibility(measure,fx,gradeChanged));
 assert(C.validState(C.normalize(JSON.parse(JSON.stringify(measure)))));
 console.log('Assessment tests passed: reusable setup validation, backup migration, fixed boulders separate from unfamiliar data, performance and movement results, submaximal loading, safety/recovery guards, no comparison for interrupted results or changed setups, force recording, and gym isolation.');
+
+// Named timed movements and purposeful execution instructions, with unchanged time budgets.
+const guidance=setup(), gg=guidance.gyms[0];
+gg.equipment=[...Object.keys(C.EQUIP)];
+let gp=C.createPlan(guidance,{intent:'mixed',minutes:180,now});
+let gw=gp.tasks[0];assert.equal(C.estimateTask(gw),720);
+assert.deepEqual(gw.steps.slice(0,6).map(z=>[z.title,z.sec]),[['Brisk walk or march',120],['Shoulder rolls',30],['Wrist circles and hand opens',30],['Alternating hip openers',60],['Left ankle rocks',30],['Right ankle rocks',30]]);
+assert.deepEqual(gw.steps.filter(z=>z.kind==='rest').map(z=>z.sec),[90,90]);
+assert(gw.steps.filter(z=>z.title.startsWith('Warm-up boulder')).every(z=>z.text.includes('one smooth attempt')&&z.sec===80));
+let gm=gp.tasks.find(t=>t.variant==='mobility');assert(gm);
+assert.equal(C.estimateTask(gm),180);assert.deepEqual(gm.steps.map(z=>z.sec),[60,30,30,30,30]);
+assert.equal(gm.steps[0].title,'90–90 hip rotations');assert(gm.steps[0].text.includes('hands behind you')&&gm.steps[0].text.includes('do not push'));
+assert(gm.steps.every(z=>z.text.includes('\n')&&z.unit==='sec'&&z.sec===z.target));
+gg.equipment=gg.equipment.filter(k=>k!=='floor');
+assert.equal(C.createPlan(guidance,{intent:'mixed',minutes:180,now}).tasks.find(t=>t.variant==='mobility').steps[0].title,'Alternating hip openers');
+gg.equipment=['floor'];assert.equal(C.estimateTask(C.createPlan(guidance,{minutes:180,now}).tasks[0]),540);
+for(const group of Object.values(C.lib))for(const v of group.options){assert(v.text.split('\n').length>=3,v.id+' needs setup, action, and execution cues');if(v.unit==='per side')assert(/side|leg/.test(v.text),v.id);}
+for(const a of [fx,tech,enduro,dyn,fing]){
+ let donor=JSON.parse(JSON.stringify(measure));donor.sessions=[];
+ let r=C.createAssessment(donor,a.id,{readiness:'normal',minutes:120,now});assert(r.plan,r.error);
+ assert.deepEqual(r.plan.tasks[0].steps.map(z=>z.sec),[300,420,180],'repeatable protocol timing must remain unchanged');
+}
+console.log('Movement guidance tests passed: named individual timers, climbing recovery, equipment fallback, structured strength instructions and preserved fixed assessment block lengths.');

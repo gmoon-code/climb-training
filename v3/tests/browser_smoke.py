@@ -63,10 +63,15 @@ with sync_playwright() as pw:
     p.get_by_role("button",name="Go to warm-up").click()
     p.get_by_role("heading",name="Warm-up",exact=True).wait_for()
     # Simulate passage of the warm-up timer by storing completed elapsed time.
-    for _ in range(2):
+    assert p.get_by_role("heading",name="Brisk walk or march · 02:00").count()==1
+    assert p.locator(".exercise-instructions li").count()>=2
+    warm_steps=p.evaluate("JSON.parse(localStorage.getItem('climb-training-v3')).sessions.find(x=>!x.ended).tasks[0].steps")
+    assert sum(z["sec"] for z in warm_steps)==720
+    assert [z["sec"] for z in warm_steps if z["kind"]=="rest"]==[90,90]
+    for z in warm_steps:
         p.evaluate("""()=>{let s=JSON.parse(localStorage.getItem('climb-training-v3'));let x=s.sessions.find(x=>x.id===s.active);x.tasks[0].clock.acc=x.tasks[0].clock.duration;x.tasks[0].clock.started=0;localStorage.setItem('climb-training-v3',JSON.stringify(s));}""")
         p.reload()
-        p.get_by_role("button",name="Step finished",exact=True).click()
+        p.get_by_role("button",name="Rest finished" if z["kind"]=="rest" else "Step finished",exact=True).click()
     p.get_by_text("Session overview · choose exercise",exact=True).click()
     p.get_by_role("button",name="Red bouldering",exact=True).click()
     p.get_by_role("heading",name="Rest before Red bouldering").wait_for()
