@@ -267,7 +267,8 @@ function normalSchedule(raw,s,now=new Date()){
  }
  return {start,overrides};
 }
-function cycleInfo(s,date=localDate(),now=new Date()){
+function cycleInfo(s,date,now=new Date()){
+ date=date??localDate(now);
  let start=normalSchedule(s.schedule,s,now).start,anchor=localDate(weekStart(parseDay(start))),delta=daysBetween(anchor,date),week=Math.max(0,Math.floor(delta/7)),cycle=Math.floor(week/12)+1,number=week%12+1,phase=PHASES.find(p=>number>=p.from&&number<=p.to);
  return {start,anchor,cycle,week:number,phase,cycleStart:localDate(addDays(anchor,(cycle-1)*84)),before:date<start};
 }
@@ -376,7 +377,8 @@ function assessmentComparisons(s,g,now=new Date()){
 }
 // Checkpoints use fixed four-calendar-week blocks within the existing 12-week roadmap.
 // All results are derived from actual saved work, never forecast sessions.
-function reviewPeriod(s,date=localDate(),now=new Date()){
+function reviewPeriod(s,date,now=new Date()){
+ date=date??localDate(now);
  const info=cycleInfo(s,date,now),index=Math.max(0,Math.floor(daysBetween(info.anchor,date)/28));
  const start=localDate(addDays(info.anchor,index*28)),next=localDate(addDays(start,28));
  return {number:index+1,start:start<info.start?info.start:start,end:localDate(addDays(next,-1)),next,index,anchor:info.anchor,planStart:info.start};
@@ -462,7 +464,7 @@ function nominalFor(s,phase,index,count,week){
 }
 // Forecast only session objectives and dates. Never insert fake efforts into session history.
 // Preview doses using current actual data; the day-of session is always regenerated.
-function calendarRows(s,{from=localDate(weekStart()),to,now=new Date()}={}){
+function calendarRows(s,{now=new Date(),from=localDate(weekStart(now)),to}={}){
  const first=parseDay(from);if(!first)return [];const last=to?parseDay(to):addDays(first,6);if(!last||+last<+first||daysBetween(from,localDate(last))>370)return [];
  const today=localDate(now),sch=normalSchedule(s.schedule,s,now),out=[],actual=new Map();if(Math.abs(daysBetween(today,from))>730||Math.abs(daysBetween(today,localDate(last)))>730)return [];
  for(const x of s.sessions){let d=localDate(new Date(x.date));if(!actual.has(d))actual.set(d,[]);actual.get(d).push(x);}
@@ -501,7 +503,7 @@ function calendarRows(s,{from=localDate(weekStart()),to,now=new Date()}={}){
  }
  return out;
 }
-function dayPlan(s,date=localDate(),now=new Date()){return calendarRows(s,{from:date,to:date,now})[0];}
+function dayPlan(s,date,now=new Date()){date=date??localDate(now);return calendarRows(s,{from:date,to:date,now})[0];}
 function setDay(s,date,value,now=new Date()){
  if(!parseDay(date)||date<localDate(now)||actualFor(s,date).length)return false;
  s.schedule=normalSchedule(s.schedule,s,now);
