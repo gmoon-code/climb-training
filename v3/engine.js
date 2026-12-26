@@ -161,7 +161,7 @@ const isFingerTask=t=>['finger','finger-light'].includes(t.variant);
 // Count actual exposures, not forecast tasks. Restarts/partial attempts still count as loading.
 // A hard climbing day can include both projecting and a reduced-volume strength block.
 function trainingCoverage(s,now=new Date(),days=7){
- const keys=['limit','project','hardClimbing','hard','fingerStrength','fingerConditioning','endurance','power','dynamic','skill','pull','row','push','knee','hip','calf','core','shoulder'];
+ const keys=['limit','project','hardClimbing','hard','fingerStrength','fingerConditioning','endurance','power','dynamic','skill','technique','pulling','antagonist','legs','pull','row','push','knee','hip','calf','core','shoulder'];
  const seen=Object.fromEntries(keys.map(k=>[k,new Set()]));
  for(const x of s.sessions){
   const end=new Date(x.finishedAt||x.date),age=+now-+end;
@@ -179,7 +179,14 @@ function trainingCoverage(s,now=new Date(),days=7){
    if(t.variant==='power')hit('power');
    if(t.variant==='dynamic')hit('dynamic');
    if(t.kind==='climb'&&!isFingerTask(t))hit('skill');
-   if(t.kind==='strength')for(const k of t.caps||[])if(seen[k])hit(k);
+   if(['technique','calibration','volume','footwork','beta','tension','transfer','coordination','efficiency'].includes(t.variant)&&loaded)hit('technique');
+   if(t.kind==='strength'){
+    const caps=t.caps||[];
+    for(const k of caps)if(seen[k])hit(k);
+    if(caps.some(k=>['pull','row'].includes(k)))hit('pulling');
+    if(caps.some(k=>['push','shoulder'].includes(k)))hit('antagonist');
+    if(caps.some(k=>['knee','hip','calf'].includes(k)))hit('legs');
+   }
   }
  }
  return Object.fromEntries(keys.map(k=>[k,seen[k].size]));
@@ -193,6 +200,61 @@ function fingerReadiness(s,g,asOf){
  const equipment=g.equipment.includes('hangboard');
  const eligible=s.profile.fingerEligible===true&&['intermediate','experienced'].includes(s.profile.experience)&&equipment;
  return {coverage,target,eligible,equipment};
+}
+// Expose ordinary-week guides alongside recorded days, not future or inferred work.
+function trainingBalance(s,g= gymOf(s),now=new Date()){
+ const f=fingerReadiness(s,g,now),v=f.coverage,fortnight=trainingCoverage(s,now,14),n=s.days.length;
+ const wall=g.equipment.includes('wall'),known=!!g.comfort&&!!g.working&&['intermediate','experienced'].includes(s.profile.experience),recover=recoveryReview(s,now),cycle=cycleInfo(s,localDate(now),now);
+ const light=cycle.phase.from===7||recover.repeat||recover.acute;
+ const rows=[];
+ const add=(key,label,guide,reason='',count=v[key]??0,window=7)=>rows.push({key,label,count,guide,reason,window});
+ if(wall){
+  add('hardClimbing','Hard climbing / projecting',known?(n>=4?'1–2 days':'1 day'):'Calibrate first',known?'Limit moves and project practice share demanding-load days.':'Confirm gym grades and experience before hard work.');
+  if(g.project&&g.project!==g.working)add('project',g.project+' project practice',known?'Regular practice':'Calibrate first','Actual project days; partial links count as practice, not sends.');
+  add('technique','Varied climbing / technique',n>=4?'2–4 days':n>=2?'1–2 days':'1 day','Different problems, movement and terrain.');
+  add('endurance','Climbing endurance',n>=4?'1–2 days':n>=2?'1 day':'Rotate by week');
+  add('dynamic','Dynamic movement','Rotate across weeks','Also developed through climbing; only dedicated work is counted.',fortnight.dynamic,14);
+  add('power','Power endurance','Rotate across weeks','Demanding intervals share the hard-load budget.',fortnight.power,14);
+ }
+ const strengthHere=wall&&known&&f.eligible;
+ add('fingerStrength','Dedicated finger strength',strengthHere?f.target+' day'+(f.target===1?'':'s'):'Not prescribed here',strengthHere?'A weekly target, subject to recovery and climbing priorities.':!wall?'Home profiles offer optional low-load conditioning, not demanding finger strength.':!f.equipment?'No suitable supported hangboard confirmed here.':!known?'Confirm gym grades and experience first.':'Confirm pain-free supported-hold experience in Settings.');
+ if(s.profile.fingerConditioning===true)add('fingerConditioning','Optional finger conditioning',f.eligible?'0–2 days':'Not prescribed','Never a fatigue finisher or a missed-session make-up.');
+ const available=keys=>keys.some(k=>!!variant(g,k));
+ const strengthGoal=(keys,guide)=>available(keys)?guide:'Equipment unavailable here';
+ add('pulling','Pulling strength',strengthGoal(['pull','row'],n>=4?'1–2 days':'Rotate / 1 day'));
+ add('core','Core / body tension',strengthGoal(['core'],n>=4?'2 days':'1 day'));
+ add('legs','Leg strength',strengthGoal(['knee','hip','calf'],n>=2?'1–2 days':'Rotate / 1 day'));
+ add('antagonist','Shoulder / pushing',strengthGoal(['push','shoulder'],n>=2?'1–2 days':'Rotate / 1 day'));
+ return {rows,hardDays:v.hard,light,window:7,asOf:localDate(now),gym:g.name};
+}
+// Concise effort and dose cues are presentation only: never regenerate a saved task.
+function taskEffort(t){
+ if(t.kind==='strength')return 'Finish the hardest set with 2–3 clean repetitions still possible.';
+ if(t.variant==='finger'&&t.doseVersion===2)return 'Effort 6–7/10, lower if unfamiliar. Both feet supported; never lose grip on purpose.';
+ if(t.variant==='finger-light')return 'Very light effort, 2–3/10. No forearm pump.';
+ if(t.variant==='finger-prep')return 'Gentle, progressively loaded rehearsal; no fatigue.';
+ if(t.variant==='aero')return 'Mild forearm pump, about 2–3/10. Stay relaxed and controlled.';
+ if(t.variant==='power')return 'Challenging repeated movement; stop before grip or movement fails (pump below 8/10).';
+ if(t.variant==='limit'||t.variant==='project')return 'Near-limit climbing, with full recovery. One controlled attempt per step.';
+ if(t.variant==='volume')return 'Moderate effort, about 5–6/10. Pick a problem that fits the target.';
+ if(t.variant==='dynamic')return 'Prioritise controlled catches and safe landings, not fatigue.';
+ if(['technique','footwork','beta','tension','transfer','coordination','efficiency','calibration'].includes(t.variant))return 'Manageable climbing. Prioritise the movement and stop before technique deteriorates.';
+ return '';
+}
+function fingerPrepComplete(t){
+ return !!t&&t.variant==='finger-prep'&&t.status==='done'&&t.steps.every((z,i)=>z.kind!=='work'||t.logs.some(l=>l.kind==='work'&&l.step===i&&l.recorded&&l.actual>=z.target));
+}
+function fingerHoldConcern(t,actual,effort){
+ if(!t||!['finger','finger-light'].includes(t.variant)||t.doseVersion!==2)return false;
+ return actual<t.target||effort>(t.variant==='finger-light'?3:7);
+}
+function fingerPreparation(){
+ const txt='Use the same comfortable rounded edge and stable, non-slip foot support as the strength block. Keep both feet supported, open hand or comfortable half-crimp. Transfer weight gently, then return it to the feet before releasing. Stop for pain or instability.';
+ return timeTask('Prepare your fingers','finger-prep',[
+  step('work','Light grip rehearsal',txt+' Effort 2–3/10.',5,5,'sec'),
+  rest(45,'Step off, relax your hands and check that the fingers feel normal.'),
+  step('work','Slightly firmer rehearsal',txt+' Effort about 4/10; do not strain.',5,5,'sec')
+ ],[]);
 }
 // An individually timed, supported isometric exercise. The setup description is part of
 // the comparison; a hold completed with more assistance is not a strength gain.
@@ -211,7 +273,7 @@ function fingerDose(s,g,kind,asOf){
  spec.text=conditioning?
   `Only continue if your fingers feel normal, without pain, lingering pump or reduced grip control. Use a rounded hangboard edge and stable non-slip foot support. Keep both feet firmly supported, and load very gently (2–3/10 effort). Use an open-hand or comfortable half-crimp grip, never a full crimp.
 Start the timer once the load is steady. Release by returning weight to your feet. This is optional conditioning, not a fatigue finisher; stop before pump, and skip it if today has already been demanding.`:
-  `Use a comfortable rounded hangboard edge and stable non-slip foot support. Keep both feet supported throughout. After the general warm-up, rehearse the grip with very light foot-supported loading; stop for pain or instability.
+  `Use a comfortable rounded hangboard edge and stable non-slip foot support. Keep both feet supported throughout. Complete the timed finger preparation first; stop for pain or instability.
 Use an open-hand or comfortable half-crimp grip with shoulders engaged and elbows comfortable. Transfer weight gradually until the effort feels challenging but controlled (about 6–7/10, lower for an unfamiliar setup). Hold for the timer, then shift weight back to the feet before releasing. Never hang to grip failure, use a full crimp, add external weight or remove foot support.
 Rest fully. If effort is rising above the target, reduce load or stop. Any subsequent hard climbing must be reduced or skipped if grip quality declines.`;
  if(!conditioning&&n===2)spec.text+=`
@@ -222,7 +284,7 @@ Two comparable, recovered sessions were controlled and within the effort target.
  }
  return makeTask(spec,n,seconds,'sec',seconds,restSec);
 }
-function allocation(ts){let out={warm:0,climbing:0,finger:0,supplementary:0,other:0,total:planTime(ts)};ts.forEach((t,i)=>{let sec=estimateTask(t)+transition(ts[i-1],t);if(t.variant==='warm')out.warm+=sec;else if(isFingerTask(t))out.finger+=sec;else if(t.kind==='climb')out.climbing+=sec;else if(t.kind==='strength')out.supplementary+=sec;else out.other+=sec;});return out;}
+function allocation(ts){let out={warm:0,climbing:0,finger:0,supplementary:0,other:0,total:planTime(ts)};ts.forEach((t,i)=>{let sec=estimateTask(t)+transition(ts[i-1],t);if(t.variant==='warm'||t.variant==='finger-prep')out.warm+=sec;else if(isFingerTask(t))out.finger+=sec;else if(t.kind==='climb')out.climbing+=sec;else if(t.kind==='strength')out.supplementary+=sec;else out.other+=sec;});return out;}
 function hardAttemptBudget(s,g,now){
  const ctx=g.id+'|'+g.comfort+'|'+g.working+'|'+g.project;
  const h=s.sessions.filter(x=>x.ended&&x.mode==='normal'&&x.intent==='limit'&&gymMatch(x,g)&&+new Date(x.date)<=+now&&x.tasks.some(t=>['limit','project'].includes(t.variant)&&t.context===ctx&&completedWork(t).length)).sort((a,b)=>a.date.localeCompare(b.date)).map(x=>{let ts=x.tasks.filter(t=>['limit','project'].includes(t.variant)&&t.context===ctx);let n=ts.reduce((q,t)=>q+t.logs.filter(l=>l.kind==='work'&&l.recorded).length,0);const ok=x.recovery==='normal'&&ts.every(t=>t.status==='done'&&t.summary?.quality==='good'&&t.logs.filter(l=>l.kind==='work'&&l.recorded).length===t.n&&!t.archive.length);return {n:n+(ok&&x.hardClimbBudgetOffset===2?2:0),ok};});
@@ -603,8 +665,8 @@ function createPlan(s,{gymId,minutes,readiness='normal',intent='',now=new Date()
  // An added strength block on a mixed day must not pre-empt the next hard session.
  const tomorrow=localDate(addDays(now,1)),tomorrowPlanned=s.schedule?.overrides?.[tomorrow]?s.schedule.overrides[tomorrow].rest!==true:s.days.includes(addDays(now,1).getDay());
  if(fingerDue&&hasWall&&chosen==='mixed'&&weekly.hardClimbing>0&&!tomorrowPlanned){
-  const ft=fingerDose(s,g,'finger',asOf);
-  if(planTime([...tasks,ft])+15*60<=m*60){tasks.push(ft);fingerPlanned=true;reasons.push('Dedicated finger strength while fresh; moderate wall practice follows only if grip quality remains normal. This counts as a demanding finger day.');}
+  const ft=fingerDose(s,g,'finger',asOf),prep=fingerPreparation();
+  if(planTime([...tasks,prep,ft])+15*60<=m*60){tasks.push(prep,ft);fingerPlanned=true;reasons.push('Dedicated finger strength while fresh; moderate wall practice follows only if grip quality remains normal. This counts as a demanding finger day.');}
  }
  const can=t=>!!t&&planTime([...tasks,t])<=m*60;
  const append=t=>{if(!t)return false;if(can(t)){tasks.push(t);return true;}deferred.push(t.name);return false;};
@@ -662,8 +724,8 @@ function createPlan(s,{gymId,minutes,readiness='normal',intent='',now=new Date()
    let budget=Math.min(hardAttemptBudget(s,g,asOf),m<45?3:m<60?4:7);
    // A shared high-load budget protects actual hard climbing and project practice.
    // The subtraction is a conservative scheduling rule, not a physiological equivalence.
-   if(fingerDue&&budget>=5&&planTime([...tasks,fingerDose(s,g,'finger',asOf)])+30*60<=m*60){
-    const ft=fingerDose(s,g,'finger',asOf);tasks.push(ft);fingerPlanned=true;budget-=2;hardClimbBudgetOffset=2;
+   if(fingerDue&&budget>=5&&planTime([...tasks,fingerPreparation(),fingerDose(s,g,'finger',asOf)])+30*60<=m*60){
+    const ft=fingerDose(s,g,'finger',asOf);tasks.push(fingerPreparation(),ft);fingerPlanned=true;budget-=2;hardClimbBudgetOffset=2;
     reasons.push('Dedicated finger strength shares today’s demanding-load budget. Two hard climbing attempts are removed; project practice remains. Skip hard moves if the holds leave your grip less controlled.');
    }
    let projectN=g.project&&g.project!==g.working&&m>=45&&budget>=3?Math.min(2,bridge?Math.max(1,budget-2):Math.max(1,Math.floor(budget/3))):0;
@@ -744,8 +806,8 @@ function summarize(t,quality='unknown',effort=null,setup=''){
  return {outcome,actual,n:w.length,logged:logs.length,quality,effort,setup,complete,moves:logs.reduce((a,x)=>a+(x.moves||0),0),bestLink:Math.max(0,...logs.map(x=>x.moves||0)),sends:logs.filter(x=>x.outcome==='complete').length,target:t.target};
 }
 function restartTask(t,now=new Date()){if(t.clock&&(t.clock.started||t.clock.acc>0)&&t.hard)t.exposureUncertain=true;if(t.logs.length||t.at||t.summary||t.status!=='pending')t.archive.push({date:now.toISOString(),logs:clone(t.logs),summary:clone(t.summary),status:t.status,at:t.at});t.at=0;t.logs=[];t.status='pending';t.summary=null;t.clock=null;t.doneAt=null;}
-function tracked(s){let data=[];for(const x of s.sessions)for(const t of x.tasks){if(!t.summary||!t.summary.logged)continue;data.push({date:x.date,gym:x.gym?.name||'',variant:t.variant,context:t.context,name:t.name,setup:t.setup,metric:t.unit,summary:t.summary,comparable:t.status==='done'&&x.ended&&x.mode==='normal'&&x.recovery!=='poor'&&!t.archive.length&&!!t.setup});}return data.sort((a,b)=>a.date.localeCompare(b.date));}
+function tracked(s){let data=[];for(const x of s.sessions)for(const t of x.tasks){if(!t.summary||!t.summary.logged)continue;data.push({date:x.date,gym:x.gym?.name||'',variant:t.variant,context:t.context,name:t.name,setup:t.setup,metric:t.unit,summary:t.summary,recovery:x.recovery,doseVersion:t.doseVersion,comparable:t.status==='done'&&x.ended&&x.mode==='normal'&&x.recovery!=='poor'&&!t.archive.length&&!!t.setup&&(!isFingerTask(t)||x.recovery==='normal'&&t.summary.complete&&t.summary.quality==='good')});}return data.sort((a,b)=>a.date.localeCompare(b.date));}
 function trend(s,now=new Date()){let groups={};for(const r of tracked(s)){let key=[r.variant,r.context,r.setup].join('|');(groups[key]??=[]).push(r);}return Object.values(groups).map(a=>{let z=a.at(-1),b=a.filter(x=>x.comparable);let last=b.at(-1),prev=b.at(-2),older=b.at(-3),status='Insufficient comparable data';if(last?.summary.outcome==='easy')status='Completed with capacity left; review difficulty';if(last&&prev){let cmp=last.summary.n===prev.summary.n&&last.summary.target===prev.summary.target;if(cmp&&last.summary.outcome==='reduce'&&prev.summary.outcome==='reduce')status='Review recovery or dose';else if(last.summary.outcome==='pass'&&prev.summary.outcome==='pass'&&cmp)status='Repeated targets met';else status='Continue observing';if(older&&+new Date(last.date)-+new Date(older.date)>=28*DAY&&last.summary.actual===prev.summary.actual&&prev.summary.actual===older.summary.actual&&last.summary.n===older.summary.n&&last.summary.n===prev.summary.n&&last.summary.target===older.summary.target&&cmp)status='Review training emphasis';}return {last:z,status,records:a};});}
-return {VERSION,KEY,CAP,EQUIP,INTENTS,DAY_NAMES,PHASES,STYLES,LIMITERS,lib,blank,normalize,validState,normalGym,gymOf,active,localDate,parseDay,addDays,daysBetween,weekStart,inWeek,cycleInfo,ASSESSMENTS,normalAssessment,makeAssessment,assessmentVersion,assessmentEligibility,createAssessment,recordForce,assessmentResult,assessmentComparisons,reviewPeriod,reviewTraining,recoveryReview,calendarRows,dayPlan,setDay,moveDay,forecastSession,hardRecent,exposure,trainingCoverage,estimateTask,transition,planTime,allocation,gradeEvidence,onWallEvidence,gradeGap,attemptCue,hardAttemptBudget,createPlan,sessionFrom,summarize,restartTask,upgradeWarmup,tracked,trend,completedWork,id};
+return {VERSION,KEY,CAP,EQUIP,INTENTS,DAY_NAMES,PHASES,STYLES,LIMITERS,lib,blank,normalize,validState,normalGym,gymOf,active,localDate,parseDay,addDays,daysBetween,weekStart,inWeek,cycleInfo,ASSESSMENTS,normalAssessment,makeAssessment,assessmentVersion,assessmentEligibility,createAssessment,recordForce,assessmentResult,assessmentComparisons,reviewPeriod,reviewTraining,recoveryReview,calendarRows,dayPlan,setDay,moveDay,forecastSession,hardRecent,exposure,trainingCoverage,trainingBalance,taskEffort,fingerPrepComplete,fingerHoldConcern,estimateTask,transition,planTime,allocation,gradeEvidence,onWallEvidence,gradeGap,attemptCue,hardAttemptBudget,createPlan,sessionFrom,summarize,restartTask,upgradeWarmup,tracked,trend,completedWork,id};
 });
 
