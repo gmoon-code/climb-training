@@ -71,3 +71,12 @@ assert.match(measured,/3\/3 holds recorded.*21 sec total.*6\/10/);
 let prior=C.sessionFrom(p,new Date(+now-86400000));prior.ended=true;prior.finishedAt=prior.date;prior.recovery='unknown';prior.tasks.find(t=>t.variant==='limit').logs=[{kind:'work',recorded:true,actual:1}];S.sessions.push(prior);
 let reminder=run('recoveryReminder(now)');assert(reminder);assert.match(reminder.textContent,/How did you recover/);button(reminder,'Recovered normally').onclick();assert.equal(prior.recovery,'normal');assert.equal(run('recoveryReminder(now)'),null);assert(saves>0&&renders>0);
 console.log('Adaptive UI tests passed: recorded coverage, per-work/rest preview, timed preparation, effort recording and early stop, demanding-work guard, measured result display, recovery reminder, backup compatibility.');
+// Exercise skip after an elapsed finger hold conservatively blocks subsequent hard work.
+run(extract('function startedTask(','function endSession('));
+run(extract('function nextPending(','function startedTask('));
+const interrupted=C.sessionFrom(p,now),interruptedFinger=interrupted.tasks.find(t=>t.variant==='finger');
+interrupted.selected=interrupted.tasks.indexOf(interruptedFinger);
+interruptedFinger.clock={duration:7,acc:3,started:0};
+context.interrupted=interrupted;context.interruptedFinger=interruptedFinger;
+run('conclude(interrupted,interruptedFinger,true)');
+assert(interrupted.fingerLoadConcern&&interruptedFinger.exposureUncertain);
