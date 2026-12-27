@@ -58,6 +58,7 @@ session.tasks[0].status='done';session.selected=session.tasks.indexOf(ft);
 context.session=session;context.ft=ft;context.pt=pt;
 // Navigation must not let a user start the demanding hold before timed preparation.
 run('sessionUI(session)');assert.match(output.textContent,/Complete the light finger preparation/);assert(button(output,'Go to finger preparation'));button(output,'Go to finger preparation').onclick();assert.equal(selected,session.tasks.indexOf(pt));output.replaceChildren();
+output.replaceChildren();session.selected=session.tasks.indexOf(pt);run('sessionUI(session)');assert.match(output.textContent,/Project practice comes first/);assert(button(output,'Go to project practice'));const project=session.tasks.find(t=>t.variant==='project');project.status='done';output.replaceChildren();run('sessionUI(session)');assert(button(output,'Grip feels normal and pain-free'));button(output,'Grip feels normal and pain-free').onclick();assert(session.postProjectGripReady);project.status='pending';
 pt.status='done';pt.logs=pt.steps.map((z,i)=>({step:i,kind:z.kind,recorded:z.kind==='work',actual:z.kind==='work'?z.target:0}));assert(C.fingerPrepComplete(pt));
 ft.clock={duration:7,acc:7,started:0};
 run('guideUI(session,ft)');assert.match(output.textContent,/Effort during this hold/);assert.match(output.textContent,/00:07/);
@@ -65,10 +66,10 @@ field(output,'Actual seconds').value='7';field(output,'Effort during this hold')
 output.replaceChildren();ft.at=2;ft.clock={duration:7,acc:7,started:0};run('guideUI(session,ft)');field(output,'Actual seconds').value='7';field(output,'Effort during this hold').value='8';button(output,'Save set').onclick();
 assert(concluded.skip);assert(session.fingerLoadConcern);assert.equal(ft.summary.outcome,'reduce');assert.equal(ft.summary.effort,8);
 assert.match(run('loggedStepText(ft,ft.logs.at(-1))'),/effort 8\/10/);
-output.replaceChildren();session.selected=session.tasks.findIndex(t=>t.variant==='limit');run('sessionUI(session)');assert.match(output.textContent,/Finger loading exceeded/);assert(button(output,'Skip demanding exercise'));assert(!button(output,'Save attempt'));
+output.replaceChildren();session.selected=session.tasks.findIndex(t=>t.variant==='project');run('sessionUI(session)');assert.match(output.textContent,/Finger loading exceeded/);assert(button(output,'Skip demanding exercise'));assert(!button(output,'Save attempt'));
 const measured=run("measurementText({variant:'finger',metric:'sec',summary:{logged:3,n:3,actual:21,effort:6}})");
 assert.match(measured,/3\/3 holds recorded.*21 sec total.*6\/10/);
-let prior=C.sessionFrom(p,new Date(+now-86400000));prior.ended=true;prior.finishedAt=prior.date;prior.recovery='unknown';prior.tasks.find(t=>t.variant==='limit').logs=[{kind:'work',recorded:true,actual:1}];S.sessions.push(prior);
+let prior=C.sessionFrom(p,new Date(+now-86400000));prior.ended=true;prior.finishedAt=prior.date;prior.recovery='unknown';prior.tasks.find(t=>t.variant==='project').logs=[{kind:'work',recorded:true,actual:1}];S.sessions.push(prior);
 let reminder=run('recoveryReminder(now)');assert(reminder);assert.match(reminder.textContent,/How did you recover/);button(reminder,'Recovered normally').onclick();assert.equal(prior.recovery,'normal');assert.equal(run('recoveryReminder(now)'),null);assert(saves>0&&renders>0);
 console.log('Adaptive UI tests passed: recorded coverage, per-work/rest preview, timed preparation, effort recording and early stop, demanding-work guard, measured result display, recovery reminder, backup compatibility.');
 // Exercise skip after an elapsed finger hold conservatively blocks subsequent hard work.
