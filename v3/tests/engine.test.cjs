@@ -194,7 +194,7 @@ for(const a of [fx,tech,enduro,dyn,fing]){
 }
 const beforeAssessment=JSON.stringify(measure);C.createAssessment(measure,fx.id,{readiness:'normal',now});assert.equal(JSON.stringify(measure),beforeAssessment);
 const fixtureVisit=(a,date,vals,opts={})=>{
- let when=new Date(date+'T12:00:00'),donor=JSON.parse(JSON.stringify(measure));donor.sessions=[];
+ let when=new Date(date+'T12:00:00'),donor=JSON.parse(JSON.stringify(measure));donor.sessions=[];donor.schedule={start:date,overrides:{}}; // Independent historical fixture, outside a reduced-load week.
  let r=C.createAssessment(donor,a.id,{readiness:'normal',minutes:120,now:when});assert(r.plan,r.error);let x=C.sessionFrom(r.plan,when),t=x.tasks[1],w=x.tasks[0];
  Object.assign(x,{ended:true,finishedAt:x.date,recovery:opts.recovery||'normal',protocolConfirmed:opts.confirmed!==false,protocolDeviated:!!opts.deviated});
  w.logs=w.steps.map((z,j)=>({step:j,kind:'work',recorded:true,actual:z.target}));w.at=w.steps.length;w.status='done';
