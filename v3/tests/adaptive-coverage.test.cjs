@@ -24,7 +24,7 @@ const finger=p=>p.tasks.find(t=>t.variant==='finger');
 const cond=p=>p.tasks.find(t=>t.variant==='finger-light');
 const attempts=p=>p.tasks.filter(t=>['limit','project'].includes(t.variant)).reduce((q,t)=>q+t.n,0);
 let s=athlete(),base=C.createPlan(s,{now,intent:'limit',minutes:120});
-assert(finger(base));assert(base.tasks.some(t=>t.variant==='project'));assert(base.tasks.some(t=>t.variant==='limit'));
+assert(finger(base));assert(base.tasks.some(t=>t.variant==='project'));assert(base.projectFirst);assert(base.tasks.findIndex(t=>t.variant==='project')<base.tasks.findIndex(t=>t.variant==='finger'));assert(base.tasks.some(t=>t.variant==='volume'));
 assert.equal(attempts(base)+base.hardClimbBudgetOffset,C.hardAttemptBudget(s,s.gyms[0],now));
 assert.equal(base.hardClimbBudgetOffset,2);
 assert(finger(base).steps.filter(z=>z.kind==='work').every(z=>z.sec===7));assert(finger(base).steps.filter(z=>z.kind==='rest').every(z=>z.sec===180));assert(!cond(base));assert(C.allocation(base.tasks).finger>0);
@@ -56,7 +56,7 @@ for(const schedule of [[1,2,4,6],[1,3,5],[2,5]]){
  for(let i=0;i<84;i++){
   const d=daysAfter(now,i),date=C.localDate(d),row=C.dayPlan(u,date,d);if(!row.planned)continue;
   let p=C.createPlan(u,{now:d,minutes:row.minutes,intent:row.intent,readiness:row.light?'tired':'normal'});
-  let combined=finger(p)&&p.tasks.some(t=>t.variant==='limit');if(combined)assert(p.tasks.some(t=>t.variant==='project'));
+  let combined=finger(p)&&p.intent==='limit';if(combined)assert(p.tasks.some(t=>t.variant==='project')&&p.tasks.findIndex(t=>t.variant==='project')<p.tasks.findIndex(t=>t.variant==='finger'));
   assert(p.estimated<=p.minutes);assert(!p.tasks.some(t=>t.hard)||!C.hardRecent(u,d));
   let log=complete(u,p,d),week=Math.floor(i/7);(weeks[week]??=[]).push({intent:p.intent,finger:!!finger(p),condition:!!cond(p),project:p.tasks.some(t=>t.variant==='project'),hard:p.tasks.some(t=>t.hard),strength:p.tasks.filter(t=>t.kind==='strength').map(t=>t.caps[0])});
  }
@@ -90,5 +90,5 @@ let homeCond=athlete();homeCond.gyms[0].equipment=['hangboard','floor'];
 let hc=complete(homeCond,C.createPlan(homeCond,{now,intent:'home',minutes:75}),now);
 assert(!cond(C.createPlan(homeCond,{now:daysAfter(now,.5),intent:'home',minutes:75})));
 hc.recovery='unknown';assert(!cond(C.createPlan(homeCond,{now:daysAfter(now,2),intent:'home',minutes:75})));
-let oneDay=athlete();oneDay.days=[1];let op=C.createPlan(oneDay,{now,intent:'limit',minutes:120});assert(finger(op));assert(op.tasks.some(t=>t.variant==='project'));assert(op.tasks.some(t=>t.variant==='limit'));
+let oneDay=athlete();oneDay.days=[1];let op=C.createPlan(oneDay,{now,intent:'limit',minutes:120});assert(finger(op));assert(op.tasks.some(t=>t.variant==='project'));assert(op.projectFirst&&op.tasks.some(t=>t.variant==='volume'));
 console.log('Recovery and second-dose eligibility tests passed.');
