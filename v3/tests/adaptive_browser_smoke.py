@@ -40,6 +40,7 @@ with sync_playwright() as pw:
     project_preview = page.locator(".exercise-preview").filter(has_text="Brown project links")
     project_preview.get_by_text("See sets and rests", exact=True).click()
     assert project_preview.get_by_text("04:00", exact=True).count()==2
+    assert page.locator(".exercise-preview").last.get_by_text("Finger & forearm cool-down", exact=True).count()==1
     # Exercise preview contains an actual separate rest instruction.
     prep_preview = page.locator(".exercise-preview").filter(has_text="Prepare your fingers")
     prep_preview.get_by_text("See sets and rests", exact=True).click()
@@ -56,11 +57,11 @@ with sync_playwright() as pw:
     }""")
     page.reload()
     page.get_by_role("heading", name="Prepare your fingers", exact=True).wait_for()
-    page.get_by_text("Project practice comes first today.", exact=False).wait_for()
+    page.get_by_text("Finish or intentionally skip the earlier exercises", exact=False).wait_for()
     # The simulated project has ended; do not create real user records.
     page.evaluate("""() => {
       const s=JSON.parse(localStorage.getItem('climb-training-v3')),x=s.sessions.find(x=>x.id===s.active);
-      const t=x.tasks.find(t=>t.variant==='project');t.status='done';t.at=t.steps.length;
+      for(const t of x.tasks.slice(0,x.selected)){t.status='done';t.at=t.steps.length;}
       localStorage.setItem('climb-training-v3',JSON.stringify(s));
     }""")
     page.reload()
@@ -98,6 +99,15 @@ with sync_playwright() as pw:
     assert page.evaluate("""() => {const s=JSON.parse(localStorage.getItem('climb-training-v3'));
       const x=s.sessions.find(x=>x.id===s.active);
       return x.fingerLoadConcern===true&&x.tasks.find(t=>t.variant==='finger').summary.outcome==='reduce';}""")
+    # After a reduced hold, the unloaded cooldown remains available.
+    end_timer()
+    page.get_by_role("button", name="Rest finished", exact=True).click()
+    page.get_by_role("heading", name="Finger & forearm cool-down", exact=True).wait_for()
+    for move in ["Gentle hand opens and closes", "Gentle tendon glides", "Relaxed wrist circles"]:
+        page.get_by_role("heading", name=move+" · 00:30", exact=True).wait_for()
+        end_timer()
+        page.get_by_role("button", name="Step finished", exact=True).click()
+    page.get_by_role("heading", name="Session complete", exact=True).wait_for()
     assert not page_errors, page_errors
     browser.close()
 print("Adaptive mobile smoke passed.")
