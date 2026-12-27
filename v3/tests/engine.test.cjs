@@ -20,7 +20,7 @@ C.restartTask(one,now);assert(one.archive.length===1&&one.logs.length===0);asser
 assert.equal(C.exposure(s,now).finger.sessions,1);
 assert(!C.createPlan(s,{now,intent:'dynamic'}).tasks.some(t=>t.hard));
 assert(C.validState(s));assert(C.validState(C.normalize(JSON.parse(JSON.stringify(s)))));
-let finger=setup();finger.profile.priority='balanced';finger.profile.fingerEligible=false;assert(!C.createPlan(finger,{intent:'limit',now}).tasks.some(t=>t.variant==='finger'));finger.profile.fingerEligible=true;let fp=C.createPlan(finger,{intent:'limit',now});assert(fp.tasks.some(t=>t.variant==='finger'));assert(fp.tasks.some(t=>t.variant==='project'));assert.equal(fp.hardClimbBudgetOffset,2);assert(fp.tasks.findIndex(t=>t.variant==='finger')<fp.tasks.findIndex(t=>t.variant==='limit'));
+let finger=setup();finger.profile.priority='balanced';finger.profile.fingerEligible=false;assert(!C.createPlan(finger,{intent:'limit',now}).tasks.some(t=>t.variant==='finger'));finger.profile.fingerEligible=true;let fp=C.createPlan(finger,{intent:'limit',now});assert(fp.tasks.some(t=>t.variant==='finger'));assert(fp.tasks.some(t=>t.variant==='project'));assert.equal(fp.hardClimbBudgetOffset,2);assert(fp.tasks.findIndex(t=>t.variant==='finger')>fp.tasks.findIndex(t=>t.variant==='limit'));
 let novice=setup();novice.profile.experience='new';assert(!C.createPlan(novice,{intent:'limit',now}).tasks.some(t=>t.hard));
 console.log('V3 engine: timing budgets, equipment, gym isolation, recovery, novice and pain guards, progression and restart tests passed');
 
@@ -189,7 +189,7 @@ measure.profile.fingerEligible=true;
 assert(!C.createAssessment(measure,fing.id,{readiness:'normal',now}).error);
 for(const a of [fx,tech,enduro,dyn,fing]){
  const r=C.createAssessment(measure,a.id,{readiness:'normal',minutes:120,now});assert(r.plan,r.error);
- assert.equal(r.plan.tasks.length,2);assert(r.plan.estimated<=120);assert.equal(r.plan.tasks[0].variant,'warm');
+ assert.equal(r.plan.tasks.length,3);assert.equal(r.plan.tasks.at(-1).variant,'finger-cooldown');assert(r.plan.estimated<=120);assert.equal(r.plan.tasks[0].variant,'warm');
  assert.equal(r.plan.tasks[1].steps.filter(z=>z.kind==='work').length,C.ASSESSMENTS[a.kind].n);
 }
 const beforeAssessment=JSON.stringify(measure);C.createAssessment(measure,fx.id,{readiness:'normal',now});assert.equal(JSON.stringify(measure),beforeAssessment);
