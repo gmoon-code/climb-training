@@ -6,7 +6,7 @@ const P=(txt,cls='muted')=>E('p',cls,txt);
 const panel=(title)=>{let x=E('div','panel');if(title)x.append(E('h2','',title));return x;};
 const box=(cls,...nodes)=>{let x=E('div',cls);x.append(...nodes);return x;};
 function F(label,type='text',value='',opts={}){let l=E('label','field',label),i=E(type==='textarea'?'textarea':'input');if(type!=='textarea')i.type=type;if(type==='checkbox')i.checked=!!value;else i.value=value??'';for(const [k,v] of Object.entries(opts))i[k]=v;l.append(i);if(type==='checkbox')l.prepend(i);return {l,i};}
-function Sel(label,opts,value=''){let l=E('label','field',label),i=E('select');for(const [v,n] of opts){let a=E('option','',n);a.value=v;i.append(a);}i.value=value;l.append(i);return {l,i};}
+function Sel(label,opts,value=''){let l=E('label','field',label),i=E('select');if(label)i.setAttribute('aria-label',label);for(const [v,n] of opts){let a=E('option','',n);a.value=v;i.append(a);}i.value=value;l.append(i);return {l,i};}
 function line(a,b){return box('listrow',E('span','',a),E('span','small',b));}
 function details(title){let d=E('details','panel');d.append(E('summary','',title));return d;}
 function msg(el,txt){el.textContent=txt;}
