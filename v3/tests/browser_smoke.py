@@ -1,7 +1,10 @@
 from playwright.sync_api import sync_playwright
 import json, os, time
 with sync_playwright() as pw:
-    b=pw.chromium.launch(executable_path="/usr/bin/chromium",args=["--no-sandbox"])
+    options={"args":["--no-sandbox"]}
+    if os.environ.get("CHROMIUM_PATH"):
+        options["executable_path"]=os.environ["CHROMIUM_PATH"]
+    b=pw.chromium.launch(**options)
     ctx=b.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
     p=ctx.new_page()
     errors=[]
