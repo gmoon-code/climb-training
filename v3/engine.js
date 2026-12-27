@@ -210,7 +210,10 @@ function trainingBalance(s,g= gymOf(s),now=new Date()){
  const add=(key,label,guide,reason='',count=v[key]??0,window=7)=>rows.push({key,label,count,guide,reason,window});
  if(wall){
   add('hardClimbing','Hard climbing / projecting',known?(n>=4?'1–2 days':'1 day'):'Calibrate first',known?'Limit moves and project practice share demanding-load days.':'Confirm gym grades and experience before hard work.');
-  if(g.project&&g.project!==g.working)add('project',g.project+' project practice',known?'Regular practice':'Calibrate first','Actual project days; partial links count as practice, not sends.');
+  if(g.project&&g.project!==g.working){
+   const projectDays=new Set(s.sessions.filter(x=>gymMatch(x,g)&&+now-new Date(x.finishedAt||x.date)>=0&&+now-new Date(x.finishedAt||x.date)<7*DAY&&x.tasks.some(t=>t.variant==='project'&&(t.suggestedGrade||x.gym.project)===g.project&&completedWork(t).some(z=>!z.grade||z.grade===g.project))).map(x=>localDate(new Date(x.finishedAt||x.date))));
+   add('project',g.project+' project practice',known?'Regular practice':'Calibrate first','Recorded project attempts at this gym and grade; partial links count as practice, not sends.',projectDays.size);
+  }
   add('technique','Varied climbing / technique',n>=4?'2–4 days':n>=2?'1–2 days':'1 day','Different problems, movement and terrain.');
   add('endurance','Climbing endurance',n>=4?'1–2 days':n>=2?'1 day':'Rotate by week');
   add('dynamic','Dynamic movement','Rotate across weeks','Also developed through climbing; only dedicated work is counted.',fortnight.dynamic,14);
@@ -456,6 +459,10 @@ function createAssessment(s,profileId,{readiness='unknown',minutes=s.minutes,now
  if(active(s))return {error:'Finish or end your current session first.'};
  if(readiness!=='normal')return {error:'Defer assessment until fully recovered and pain-free. Choose easy work or rest as appropriate.'};
  const r=recoveryReview(s,now);if(r.repeat||r.acute||hardRecent(s,now))return {error:'Recent demanding climbing or poor recovery was recorded. Defer the assessment until recovered.'};
+ if(['fixed','dynamic','finger'].includes(a.kind)){
+  if(trainingCoverage(s,now).hard>=2)return {error:'Two demanding days were recorded in the past seven days. Defer this demanding assessment.'};
+  const cycle=cycleInfo(s,localDate(now),now);if(!cycle.before&&cycle.phase.from===7)return {error:'This is a reduced-load week. Defer the demanding assessment.'};
+ }
  const work=s.sessions.filter(x=>x.ended&&+new Date(x.date)<=+now&&x.mode!=='rest'&&(x.mode==='external'||x.externalHard||x.tasks.some(t=>completedWork(t).length))).sort((a,b)=>a.date.localeCompare(b.date));
  if(work.some(x=>localDate(new Date(x.date))===localDate(now)))return {error:'Assessment should be the first training work of the day. Choose another recovered visit.'};
  if(work.length&&+now-new Date(work.at(-1).date)>14*DAY)return {error:'Return with easier climbing after a break before attempting an assessment.'};
@@ -596,7 +603,7 @@ function calendarRows(s,{now=new Date(),from=localDate(weekStart(now)),to}={}){
  const today=localDate(now),sch=normalSchedule(s.schedule,s,now),out=[],actual=new Map();if(Math.abs(daysBetween(today,from))>730||Math.abs(daysBetween(today,localDate(last)))>730)return [];
  for(const x of s.sessions){let d=localDate(new Date(x.date));if(!actual.has(d))actual.set(d,[]);actual.get(d).push(x);}
  // Include prior week for spacing across week boundaries. Actual past days fully replace forecasts.
- let start=addDays(weekStart(+first<+now?first:now),-7),lastHard='',hardThisWeek=0,slotIndex=0;
+ let start=addDays(weekStart(+first<+now?first:now),-7),lastHard='',hardThisWeek=0,slotIndex=0,hardDates=[];
  let latest=s.sessions.filter(x=>x.ended&&x.mode!=='rest'&&+new Date(x.date)<=+now).sort((a,b)=>a.date.localeCompare(b.date)).at(-1);
  let poor=latest?.recovery==='poor'&&+now-+new Date(latest.finishedAt||latest.date)<7*DAY;
  const recovery=recoveryReview(s,now),reviewCache=new Map();
@@ -622,9 +629,9 @@ function calendarRows(s,{now=new Date(),from=localDate(weekStart(now)),to}={}){
   if(planned&&g.equipment.includes('wall')&&info.phase.from===7&&HARD_INTENTS.has(intent)){intent='recovery';reasons.push('Reduced-load week: reserve harder climbing for a later visit.');}
   if(planned&&date>=today&&daysBetween(today,date)<=7&&reducing.has(intent)&&HARD_INTENTS.has(intent)){reasons.push('Repeated comparable results suggest reviewing this dose. Use manageable technique work before reassessing.');intent='mixed';}
   if(planned&&date>=today&&poor&&daysBetween(today,date)<=2&&intent!=='recovery'&&g.equipment.includes('wall')){intent='recovery';reasons.push('Recent unusual fatigue or soreness was logged. Confirm recovery before harder work.');}
-  if(planned&&HARD_INTENTS.has(intent)&&((lastHard&&daysBetween(lastHard,date)<2)||hardThisWeek>=2)){intent='mixed';reasons.push('Hard climbing is separated from other demanding days; review readiness on the day.');}
-  if(xs.some(actualHard)){lastHard=date;hardThisWeek++;}
-  else if(date>=today&&!xs.length&&planned&&HARD_INTENTS.has(intent)){lastHard=date;hardThisWeek++;}
+  if(planned&&HARD_INTENTS.has(intent)&&((lastHard&&daysBetween(lastHard,date)<2)||hardThisWeek>=2||hardDates.filter(x=>daysBetween(x,date)<7).length>=2||(date===today&&trainingCoverage(s,now).hard>=2))){intent='mixed';reasons.push('Hard climbing is separated from other demanding days; review readiness on the day.');}
+  if(xs.some(actualHard)){lastHard=date;hardThisWeek++;hardDates.push(date);}
+  else if(date>=today&&!xs.length&&planned&&HARD_INTENTS.has(intent)){lastHard=date;hardThisWeek++;hardDates.push(date);}
   let status=xs.length?actualLabel(xs):date<sch.start?'Before plan':date<today?(planned?'Not logged':'Rest'):(planned?'Planned':'Rest');
   if(date>=from)out.push({date,planned,nominal,intent,minutes,gymId:g.id,gymName:g.name,status,override:!!o,reasons,actual:xs.map(x=>({id:x.id,intent:x.intent,mode:x.mode,ended:x.ended})),cycle:info.cycle,week:info.week,phase:info.phase.name,light:info.phase.from===7||date>=today&&(poor||recovery.repeat)&&daysBetween(today,date)<=2});
  }
@@ -648,7 +655,9 @@ function forecastSession(s,row,now=new Date()){if(!row?.planned||row.date<localD
 function intentFor(s,g,now,pref){if(pref&&Object.hasOwn(INTENTS,pref))return pref;let n=s.days.length,w=inWeek(s.sessions,now).filter(x=>x.mode!=='rest'&&x.tasks.some(t=>completedWork(t).length)).length;let cv=exposure(s,now,14),special=cv.power.sessions<=cv.dynamic.sessions?'power':'dynamic';let sequence=n<=2?['mixed','aero']:n===3?['mixed','aero',special]:['limit','aero',special,'mixed'];if(s.profile.priority==='endurance'&&n>2)sequence=['aero','mixed','power','limit'];if(s.profile.priority==='dynamic'&&n>2)sequence=['dynamic','aero','mixed','limit'];return sequence[w%sequence.length];}
 function createPlan(s,{gymId,minutes,readiness='normal',intent='',now=new Date(),asOf=now}={}){
  let g=gymOf(s,gymId),m=Math.round(finite(minutes,20,180,s.minutes)),requested=intentFor(s,g,now,intent),chosen=requested,reasons=[],hasWall=g.equipment.includes('wall'),recent=hardRecent(s,now),light=readiness==='tired'||readiness==='unknown',unfamiliar=!g.comfort||!g.working;
- const review=reviewTraining(s,g,asOf),recovery=review.recovery,nearTerm=+now-+asOf<=2*DAY;
+ const review=reviewTraining(s,g,asOf),recovery=review.recovery,nearTerm=+now-+asOf<=2*DAY,recentHardDays=trainingCoverage(s,now).hard;
+ const reduced=cycleInfo(s,localDate(now),now);
+ if(!reduced.before&&reduced.phase.from===7){light=true;m=Math.max(20,Math.min(m,Math.round(s.minutes*.7/5)*5));reasons.push('Reduced-load week: use a shorter, easier visit.');}
  if(nearTerm&&(recovery.repeat||recovery.acute)){light=true;reasons.push(review.reason);if(recovery.repeat)m=Math.max(20,Math.min(m,Math.round(s.minutes*.7/5)*5));}
  const latest=s.sessions.filter(x=>x.ended&&+new Date(x.date)<=+asOf&&x.mode!=='rest'&&(x.externalHard||x.tasks.some(t=>completedWork(t).length))).sort((a,b)=>a.date.localeCompare(b.date)).at(-1);if(latest&&+asOf-+new Date(latest.date)>14*DAY){light=true;reasons.push('More than two weeks since recorded training: return with a shorter, easier session.');}
  if(readiness==='pain')return {gym:clone(g),intent:'recovery',requested,minutes:m,mode:'rest',tasks:[],reasons:['Do not load a painful area. Rest and seek assessment for significant or persistent pain.'],estimated:0};
@@ -656,11 +665,12 @@ function createPlan(s,{gymId,minutes,readiness='normal',intent='',now=new Date()
  else if(unfamiliar){chosen='calibrate';reasons.push('No working and comfortable grades confirmed at this gym; begin with familiarisation.');}
  else if(light||recent&&HARD_INTENTS.has(chosen)){chosen='recovery';reasons.push(light?'Readiness is uncertain or low; use a lower-load session.':'A demanding climbing exposure was recorded within 48 hours; hard climbing is deferred.');}
  else if(['unknown','new'].includes(s.profile.experience)&&HARD_INTENTS.has(chosen)){chosen='calibrate';reasons.push('Training experience is unconfirmed; use manageable climbing until assessed.');}
+ if(hasWall&&HARD_INTENTS.has(chosen)&&recentHardDays>=2){chosen='mixed';reasons.push('Two demanding days were recorded in the past seven days. Keep this visit moderate; no additional hard work.');}
  if(hasWall&&chosen==='home'){chosen=light?'recovery':'mixed';reasons.push('This gym has a climbing wall; choose a home profile for strength-only training.');}
  if(chosen==='recovery')light=true;
  let tasks=[warm(g,!hasWall)],deferred=[],cov=exposure(s,asOf),missing=[];
  const fingerState=fingerReadiness(s,g,asOf),weekly=fingerState.coverage,longCoverage=trainingCoverage(s,asOf,14);
- const fingerDue=fingerState.eligible&&!light&&!recent&&!unfamiliar&&weekly.fingerStrength<fingerState.target&&weekly.hard<2&&m>=75;
+ const fingerDue=fingerState.eligible&&!light&&!recent&&!unfamiliar&&weekly.fingerStrength<fingerState.target&&weekly.hard<2&&recentHardDays<2&&m>=75;
  let fingerPlanned=false,hardClimbBudgetOffset=0;
  // An added strength block on a mixed day must not pre-empt the next hard session.
  const tomorrow=localDate(addDays(now,1)),tomorrowPlanned=s.schedule?.overrides?.[tomorrow]?s.schedule.overrides[tomorrow].rest!==true:s.days.includes(addDays(now,1).getDay());
