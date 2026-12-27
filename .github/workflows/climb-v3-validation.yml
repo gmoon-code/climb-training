@@ -1,7 +1,7 @@
 name: Climb V3 release checks
 on:
   push:
-    branches: [adaptive-training-engine, red-brown-training]
+    branches: [adaptive-training-engine, red-brown-training, finger-finishers]
   workflow_dispatch:
 permissions:
   contents: read
