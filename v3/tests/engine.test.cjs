@@ -20,7 +20,7 @@ C.restartTask(one,now);assert(one.archive.length===1&&one.logs.length===0);asser
 assert.equal(C.exposure(s,now).finger.sessions,1);
 assert(!C.createPlan(s,{now,intent:'dynamic'}).tasks.some(t=>t.hard));
 assert(C.validState(s));assert(C.validState(C.normalize(JSON.parse(JSON.stringify(s)))));
-let finger=setup();finger.profile.priority='finger';finger.profile.fingerEligible=false;assert(!C.createPlan(finger,{intent:'limit',now}).tasks.some(t=>t.variant==='finger'));finger.profile.fingerEligible=true;assert(!C.createPlan(finger,{intent:'limit',now}).tasks.some(t=>t.variant==='finger'));let priorFinger=C.sessionFrom(C.createPlan(finger,{intent:'limit',now:new Date(+now-4*86400000)}),new Date(+now-4*86400000));priorFinger.ended=true;priorFinger.finishedAt=priorFinger.date;priorFinger.recovery='normal';priorFinger.tasks.find(t=>t.variant==='limit').logs.push({kind:'work',recorded:true,actual:1,outcome:'complete'});finger.sessions.push(priorFinger);assert(C.createPlan(finger,{intent:'limit',now}).tasks.some(t=>t.variant==='finger'));
+let finger=setup();finger.profile.priority='balanced';finger.profile.fingerEligible=false;assert(!C.createPlan(finger,{intent:'limit',now}).tasks.some(t=>t.variant==='finger'));finger.profile.fingerEligible=true;let fp=C.createPlan(finger,{intent:'limit',now});assert(fp.tasks.some(t=>t.variant==='finger'));assert(fp.tasks.some(t=>t.variant==='project'));assert.equal(fp.hardClimbBudgetOffset,2);assert(fp.tasks.findIndex(t=>t.variant==='finger')<fp.tasks.findIndex(t=>t.variant==='limit'));
 let novice=setup();novice.profile.experience='new';assert(!C.createPlan(novice,{intent:'limit',now}).tasks.some(t=>t.hard));
 console.log('V3 engine: timing budgets, equipment, gym isolation, recovery, novice and pain guards, progression and restart tests passed');
 
@@ -194,7 +194,7 @@ for(const a of [fx,tech,enduro,dyn,fing]){
 }
 const beforeAssessment=JSON.stringify(measure);C.createAssessment(measure,fx.id,{readiness:'normal',now});assert.equal(JSON.stringify(measure),beforeAssessment);
 const fixtureVisit=(a,date,vals,opts={})=>{
- let when=new Date(date+'T12:00:00'),donor=JSON.parse(JSON.stringify(measure));donor.sessions=[];
+ let when=new Date(date+'T12:00:00'),donor=JSON.parse(JSON.stringify(measure));donor.sessions=[];donor.schedule={start:date,overrides:{}}; // Independent historical fixture, outside a reduced-load week.
  let r=C.createAssessment(donor,a.id,{readiness:'normal',minutes:120,now:when});assert(r.plan,r.error);let x=C.sessionFrom(r.plan,when),t=x.tasks[1],w=x.tasks[0];
  Object.assign(x,{ended:true,finishedAt:x.date,recovery:opts.recovery||'normal',protocolConfirmed:opts.confirmed!==false,protocolDeviated:!!opts.deviated});
  w.logs=w.steps.map((z,j)=>({step:j,kind:'work',recorded:true,actual:z.target}));w.at=w.steps.length;w.status='done';
